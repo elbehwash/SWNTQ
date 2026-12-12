@@ -30,7 +30,7 @@ class LedgerTest {
 
     private fun funded(amount: Long): UUID {
         val wallet = ledger.ensureAccount(OwnerType.CUSTOMER, UUID.randomUUID(), AccountType.WALLET)
-        ledger.post(EntryRequest("TOPUP", "t:$wallet", listOf(Leg(PlatformAccounts.FUNDING_FLOAT, Side.DEBIT, amount), Leg(wallet, Side.CREDIT, amount))))
+        ledger.post(EntryRequest("TOPUP", "t:$wallet", listOf(Leg(PlatformAccounts.EGYPT_POST_IN_TRANSIT, Side.DEBIT, amount), Leg(wallet, Side.CREDIT, amount))))
         return wallet
     }
 
@@ -38,7 +38,7 @@ class LedgerTest {
     fun `rejects unbalanced entries`() {
         val w = funded(1000)
         assertThrows<IllegalArgumentException> {
-            ledger.post(EntryRequest("X", "u:$w", listOf(Leg(w, Side.DEBIT, 100), Leg(PlatformAccounts.FEE_REVENUE, Side.CREDIT, 99))))
+            ledger.post(EntryRequest("X", "u:$w", listOf(Leg(w, Side.DEBIT, 100), Leg(PlatformAccounts.SWNTQ_REVENUE, Side.CREDIT, 99))))
         }
     }
 
@@ -46,7 +46,7 @@ class LedgerTest {
     fun `never lets a wallet go negative`() {
         val w = funded(1000)
         assertThrows<InsufficientFunds> {
-            ledger.post(EntryRequest("X", "n:$w", listOf(Leg(w, Side.DEBIT, 1001), Leg(PlatformAccounts.FEE_REVENUE, Side.CREDIT, 1001))))
+            ledger.post(EntryRequest("X", "n:$w", listOf(Leg(w, Side.DEBIT, 1001), Leg(PlatformAccounts.SWNTQ_REVENUE, Side.CREDIT, 1001))))
         }
         assertEquals(1000, ledger.balance(w))
     }
@@ -54,7 +54,7 @@ class LedgerTest {
     @Test
     fun `same idempotency key posts once`() {
         val w = funded(1000)
-        val req = EntryRequest("X", "i:$w", listOf(Leg(w, Side.DEBIT, 300), Leg(PlatformAccounts.FEE_REVENUE, Side.CREDIT, 300)))
+        val req = EntryRequest("X", "i:$w", listOf(Leg(w, Side.DEBIT, 300), Leg(PlatformAccounts.SWNTQ_REVENUE, Side.CREDIT, 300)))
         val a = ledger.post(req); val b = ledger.post(req)
         assertEquals(a.id, b.id); assertTrue(b.replayed)
         assertEquals(700, ledger.balance(w))

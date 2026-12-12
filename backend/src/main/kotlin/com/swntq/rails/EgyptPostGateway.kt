@@ -4,23 +4,45 @@ import java.time.LocalDate
 import java.util.UUID
 
 /**
- * Everything SWNTQ needs from Egypt Post, the licensed holder of customer funds.
+ * Calls SWNTQ makes to Egypt Post, shaped on the signed contract (11 Feb 2024) and Annex 2 (11 Feb 2026).
+ * Egypt Post builds its side to SWNTQ's specification, so this interface is that specification
+ * (docs/egypt-post-api.md describes it on the wire).
  *
- * The rest of the system depends only on this interface. Today it is served by [MockEgyptPostGateway];
- * when Egypt Post shares its API, a live implementation is added and selected with
- * `swntq.rails.egypt-post.mode=live`. Both must pass the same contract tests (EgyptPostContractTest).
+ * Calls in the other direction, from Egypt Post to SWNTQ (cash top-up lookup and confirmation at a
+ * post office), are in [com.swntq.partner.EgyptPostPartnerController].
  *
- * Rules for implementations:
- *  - every call carries an idempotency key; repeating a call with the same key must not repeat its effect;
- *  - never throw for business outcomes: return [RailResult.Declined];
- *  - throw or time out only for technical failures (they become [RailResult.Unavailable] in [RailClient]).
+ * Today it is served by [MockEgyptPostGateway]; the live one is selected with `swntq.rails.egypt-post.mode=live`.
+ * Rules: every call carries an idempotency key; business outcomes are returned as [RailResult.Declined],
+ * never thrown; only technical failures throw or time out (they become [RailResult.Unavailable]).
  */
 interface EgyptPostGateway {
-    fun openWallet(req: OpenWalletRequest): RailResult<ExternalWalletRef>
-    fun verifyKyc(req: KycRequest): RailResult<KycDecision>
-    fun confirmTopUp(req: TopUpRequest): RailResult<TopUpConfirmation>
-    fun requestPayout(req: PayoutRequest): RailResult<PayoutReceipt>
-    fun fetchSettlementFile(date: LocalDate): RailResult<SettlementFile>
+    /** Checks a customer's or merchant's Egypt Post current account and the status of their debit mandate. */
+    fun linkAccount(req: LinkAccountRequest): RailResult<AccountLink>
+
+    /** Current mandate status for a linked account. */
+    fun mandateStatus(accountRef: String): RailResult<MandateStatus>
+
+    /** Balance inquiry: would Egypt Post approve a debit of [amount] from this account now? */
+    fun balanceInquiry(accountRef: String, amount: Long): RailResult<Boolean>
+
+    /**
+     * In-app payment: debit the customer's Egypt Post account and credit SWNTQ's Egypt Post account.
+     * Approved -> [DebitApproved]; insufficient balance or no mandate -> Declined.
+     */
+    fun debitCustomer(req: DebitRequest): RailResult<DebitApproved>
+
+    /** Pays a merchant from SWNTQ's Egypt Post account to the merchant's Egypt Post account. */
+    fun transferToAccount(req: TransferRequest): RailResult<TransferReceipt>
+
+    /** Balance of SWNTQ's own Egypt Post account (must cover at least one day of debits). */
+    fun swntqAccountBalance(): RailResult<Long>
+
+    /** SWNTQ's daily settlement report, due by the morning of the next working day. */
+    fun submitSettlementReport(date: LocalDate, csv: String): RailResult<String>
+
+    /** Egypt Post's statement for a business date: what it recorded and what it transferred to SWNTQ's bank. */
+    fun fetchStatement(date: LocalDate): RailResult<EgyptPostStatement>
+
     fun health(): RailHealth
 }
 
@@ -30,25 +52,31 @@ sealed interface RailResult<out T> {
     data class Unavailable(val reason: String) : RailResult<Nothing>
 }
 
-data class OpenWalletRequest(val idempotencyKey: String, val userId: UUID, val phone: String, val fullName: String?)
-data class ExternalWalletRef(val walletRef: String)
+enum class MandateStatus { PENDING, ACTIVE, REJECTED, REVOKED }
 
-data class KycRequest(val idempotencyKey: String, val userId: UUID, val nationalId: String, val fullName: String)
-data class KycDecision(val approved: Boolean, val tier: Int, val reason: String?)
-
-enum class TopUpMethod { POST_OFFICE_CASH, CARD, BANK_TRANSFER }
-data class TopUpRequest(
-    val idempotencyKey: String, val walletRef: String, val amount: Long, val method: TopUpMethod,
+data class LinkAccountRequest(
+    val idempotencyKey: String, val ownerId: UUID, val nationalId: String, val phone: String, val accountNumber: String,
 )
-data class TopUpConfirmation(val externalRef: String, val amount: Long)
+data class AccountLink(val accountRef: String, val accountMasked: String, val mandateStatus: MandateStatus, val mandateRef: String?)
 
-data class PayoutRequest(
-    val idempotencyKey: String, val merchantId: UUID, val destinationIban: String?, val amount: Long,
+data class DebitRequest(
+    val idempotencyKey: String, val accountRef: String, val amount: Long, val reference: String, val businessDate: LocalDate,
+)
+data class DebitApproved(val debitRef: String, val amount: Long)
+
+data class TransferRequest(
+    val idempotencyKey: String, val toAccountRef: String, val amount: Long, val reference: String, val businessDate: LocalDate,
+)
+data class TransferReceipt(val transferRef: String, val amount: Long)
+
+enum class StatementKind { CASH_COLLECTION, IN_APP_DEBIT, MERCHANT_TRANSFER, FEE, BANK_TRANSFER }
+data class StatementLine(val ref: String, val kind: StatementKind, val amount: Long)
+data class EgyptPostStatement(
     val businessDate: LocalDate,
+    val lines: List<StatementLine>,
+    /** Net amount Egypt Post transferred (or will transfer) to SWNTQ's bank for this business date. */
+    val netToBank: Long,
+    val swntqAccountClosingBalance: Long,
 )
-data class PayoutReceipt(val externalRef: String, val amount: Long)
-
-data class SettlementLine(val externalRef: String, val kind: String, val amount: Long)
-data class SettlementFile(val date: LocalDate, val lines: List<SettlementLine>, val closingFloatBalance: Long)
 
 data class RailHealth(val up: Boolean, val detail: String)

@@ -8,9 +8,6 @@ import com.swntq.common.Unauthorized
 import com.swntq.ledger.AccountType
 import com.swntq.ledger.LedgerService
 import com.swntq.ledger.OwnerType
-import com.swntq.rails.OpenWalletRequest
-import com.swntq.rails.RailClient
-import com.swntq.rails.RailResult
 import org.slf4j.LoggerFactory
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder
@@ -45,7 +42,6 @@ class AuthService(
     private val jwt: JwtEncoder,
     private val props: SecurityProperties,
     private val ledger: LedgerService,
-    private val rails: RailClient,
     private val tx: TransactionTemplate,
     private val clock: Clock,
 ) {
@@ -97,11 +93,6 @@ class AuthService(
         val user = users.insert(phone, role)
         if (role == Role.CUSTOMER) {
             ledger.ensureAccount(OwnerType.CUSTOMER, user.id, AccountType.WALLET)
-            // Each SWNTQ wallet is backed by an Egypt Post wallet. If Egypt Post is down we retry on first top-up.
-            when (val r = rails.openWallet(OpenWalletRequest("wallet:${user.id}", user.id, phone, null))) {
-                is RailResult.Success -> users.setExternalWallet(user.id, r.value.walletRef)
-                else -> log.warn("Could not open Egypt Post wallet for {} yet: {}", user.id, r)
-            }
         }
         return users.find(user.id)!!
     }

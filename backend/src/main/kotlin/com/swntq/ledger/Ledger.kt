@@ -17,17 +17,21 @@ enum class AccountType(val normalSide: Side) {
     WALLET(Side.CREDIT),              // customer money we owe the customer
     MERCHANT_PENDING(Side.CREDIT),    // merchant money from today's payments, not yet settled
     MERCHANT_AVAILABLE(Side.CREDIT),  // merchant money settled and ready for payout
-    FUNDING_FLOAT(Side.DEBIT),        // real money held at Egypt Post on behalf of all users
-    FEE_REVENUE(Side.CREDIT),
-    SWNTQ_REVENUE(Side.CREDIT),
-    EGYPT_POST_PAYABLE(Side.CREDIT),
+    EGYPT_POST_ACCOUNT(Side.DEBIT),   // SWNTQ's own account at Egypt Post: receives in-app debits, pays merchants
+    EGYPT_POST_IN_TRANSIT(Side.DEBIT), // cash collected at post offices, due to SWNTQ's bank one working day later
+    SWNTQ_BANK(Side.DEBIT),           // SWNTQ's bank account
+    EGYPT_POST_FEES(Side.DEBIT),      // expense: fees SWNTQ pays Egypt Post
+    SWNTQ_REVENUE(Side.CREDIT),       // merchant fees SWNTQ earns
+    FEE_REVENUE(Side.CREDIT),         // retired (old 50/50 split model)
+    EGYPT_POST_PAYABLE(Side.CREDIT),  // retired (old 50/50 split model)
 }
 
 object PlatformAccounts {
-    val FUNDING_FLOAT: UUID = UUID.fromString("00000000-0000-0000-0000-00000000f001")
-    val FEE_REVENUE: UUID = UUID.fromString("00000000-0000-0000-0000-00000000f002")
+    val EGYPT_POST_ACCOUNT: UUID = UUID.fromString("00000000-0000-0000-0000-00000000f001")
     val SWNTQ_REVENUE: UUID = UUID.fromString("00000000-0000-0000-0000-00000000f003")
-    val EGYPT_POST_PAYABLE: UUID = UUID.fromString("00000000-0000-0000-0000-00000000f004")
+    val EGYPT_POST_IN_TRANSIT: UUID = UUID.fromString("00000000-0000-0000-0000-00000000f005")
+    val SWNTQ_BANK: UUID = UUID.fromString("00000000-0000-0000-0000-00000000f006")
+    val EGYPT_POST_FEES: UUID = UUID.fromString("00000000-0000-0000-0000-00000000f007")
 }
 
 data class Leg(val accountId: UUID, val side: Side, val amount: Long)

@@ -21,10 +21,12 @@ swntq:
   security:
     jwt-secret: ${JWT_SECRET}
     otp-dev-echo: ${OTP_DEV_ECHO:false}
+    data-key: ${DATA_KEY}
+    lookup-pepper: ${LOOKUP_PEPPER}
   rails:
     egypt-post:
       mode: ${EGYPT_POST_MODE:mock}
       base-url: ${EGYPT_POST_BASE_URL:}
       timeout-ms: 3000
       mock-latency-ms: 50
-      fee-share-bps: 5000
+      inbound-hmac-secret: ${EGYPT_POST_HMAC_SECRET:}

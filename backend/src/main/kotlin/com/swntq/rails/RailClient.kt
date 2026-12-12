@@ -32,11 +32,18 @@ class RailClient(
     private val failures = AtomicInteger(0)
     private val openUntil = AtomicLong(0)
 
-    fun openWallet(req: OpenWalletRequest) = call("OPEN_WALLET", req.idempotencyKey, null, req) { gateway.openWallet(req) }
-    fun verifyKyc(req: KycRequest) = call("VERIFY_KYC", req.idempotencyKey, null, req.copy(nationalId = "***")) { gateway.verifyKyc(req) }
-    fun confirmTopUp(req: TopUpRequest) = call("CONFIRM_TOPUP", req.idempotencyKey, req.amount, req) { gateway.confirmTopUp(req) }
-    fun requestPayout(req: PayoutRequest) = call("REQUEST_PAYOUT", req.idempotencyKey, req.amount, req) { gateway.requestPayout(req) }
-    fun fetchSettlementFile(date: LocalDate) = call("SETTLEMENT_FILE", "file:$date", null, date) { gateway.fetchSettlementFile(date) }
+    fun linkAccount(req: LinkAccountRequest) =
+        call("LINK_ACCOUNT", req.idempotencyKey, null, req.copy(nationalId = "***")) { gateway.linkAccount(req) }
+    fun mandateStatus(ref: String) = call("MANDATE_STATUS", "mandate:$ref:${clock.millis()}", null, ref) { gateway.mandateStatus(ref) }
+    fun balanceInquiry(ref: String, amount: Long) =
+        call("BALANCE_INQUIRY", "inq:$ref:${clock.millis()}", amount, ref) { gateway.balanceInquiry(ref, amount) }
+    fun debitCustomer(req: DebitRequest) = call("DEBIT_CUSTOMER", req.idempotencyKey, req.amount, req) { gateway.debitCustomer(req) }
+    fun transferToAccount(req: TransferRequest) =
+        call("TRANSFER", req.idempotencyKey, req.amount, req) { gateway.transferToAccount(req) }
+    fun swntqAccountBalance() = call("SWNTQ_BALANCE", "bal:${clock.millis()}", null, "") { gateway.swntqAccountBalance() }
+    fun submitSettlementReport(date: LocalDate, csv: String) =
+        call("SETTLEMENT_REPORT", "report:$date", null, date) { gateway.submitSettlementReport(date, csv) }
+    fun fetchStatement(date: LocalDate) = call("STATEMENT", "statement:$date", null, date) { gateway.fetchStatement(date) }
 
     fun breakerOpen(): Boolean = clock.millis() < openUntil.get()
 
@@ -46,8 +53,7 @@ class RailClient(
             RailResult.Unavailable("Egypt Post circuit open")
         } else {
             try {
-                val r = CompletableFuture.supplyAsync({ fn() }, executor)
-                    .get(props.egyptPost.timeoutMs, TimeUnit.MILLISECONDS)
+                val r = CompletableFuture.supplyAsync({ fn() }, executor).get(props.egyptPost.timeoutMs, TimeUnit.MILLISECONDS)
                 failures.set(0)
                 r
             } catch (e: TimeoutException) {
@@ -75,23 +81,22 @@ class RailClient(
             is RailResult.Declined -> "DECLINED" to null
             is RailResult.Unavailable -> "UNAVAILABLE" to null
         }
+        val response = if (result is RailResult.Success && result.value is EgyptPostStatement) "statement" else json.writeValueAsString(result)
         try {
             jdbc.sql(
                 """INSERT INTO rail_transaction (id, rail, operation, idempotency_key, status, external_ref, amount,
                    request, response, duration_ms) VALUES (?, 'EGYPT_POST', ?, ?, ?, ?, ?, ?, ?, ?)""",
-            ).args(
-                UUID.randomUUID(), op, key, status, ref, amount,
-                json.writeValueAsString(req), json.writeValueAsString(result), ms,
-            ).update()
+            ).args(UUID.randomUUID(), op, key, status, ref, amount, json.writeValueAsString(req), response, ms).update()
         } catch (e: Exception) {
             log.error("Could not record rail transaction {} {}", op, key, e)
         }
     }
 
     private fun externalRef(v: Any?): String? = when (v) {
-        is TopUpConfirmation -> v.externalRef
-        is PayoutReceipt -> v.externalRef
-        is ExternalWalletRef -> v.walletRef
+        is DebitApproved -> v.debitRef
+        is TransferReceipt -> v.transferRef
+        is AccountLink -> v.accountRef
+        is String -> v
         else -> null
     }
 }

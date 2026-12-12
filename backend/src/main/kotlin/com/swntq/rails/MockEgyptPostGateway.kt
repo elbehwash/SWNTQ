@@ -1,5 +1,7 @@
 package com.swntq.rails
 
+import com.swntq.fees.FeeCodes
+import com.swntq.fees.FeeService
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
@@ -8,83 +10,152 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * A sandbox stand-in for Egypt Post. It behaves like a careful partner: idempotent, with realistic latency,
- * and with fixed amounts that trigger failures so the apps and tests can exercise every path.
+ * A sandbox stand-in for Egypt Post that follows the signed contract's flows. Idempotent, with latency,
+ * and with fixed values that trigger each failure so apps and tests can exercise every path:
  *
- *  - top-up of EGP 13.13 (1313 piastres) is declined
- *  - top-up or payout of EGP 99.99 (9999 piastres) hangs past the client timeout
- *  - payout of EGP 13.13 is declined
- *  - national ID starting with "000" fails KYC
+ *  - account number ending 0000: debit mandate PENDING; ending 1111: mandate REJECTED
+ *  - account number ending 9999: account balance only EGP 10.00 (others start with EGP 5,000)
+ *  - debit or transfer of EGP 13.13 (1313 piastres): declined
+ *  - debit or transfer of EGP 99.99 (9999 piastres): Egypt Post does not answer (timeout)
  *
  * State lives in memory, so it resets when the backend restarts.
  */
 @Component
 @ConditionalOnProperty(name = ["swntq.rails.egypt-post.mode"], havingValue = "mock", matchIfMissing = true)
-class MockEgyptPostGateway(private val props: RailsProperties) : EgyptPostGateway {
+class MockEgyptPostGateway(private val props: RailsProperties, private val fees: FeeService) : EgyptPostGateway {
     private val log = LoggerFactory.getLogger(javaClass)
     private val seq = AtomicLong(100_000)
-    private val wallets = ConcurrentHashMap<String, ExternalWalletRef>()
-    private val topUps = ConcurrentHashMap<String, TopUpConfirmation>()
-    private val payouts = ConcurrentHashMap<String, Pair<LocalDate, PayoutReceipt>>()
-    private val topUpDates = ConcurrentHashMap<String, LocalDate>()
-    private val float = AtomicLong(0)
+
+    private class Account(val ref: String, val number: String, var mandate: MandateStatus, val balance: AtomicLong)
+    private val accounts = ConcurrentHashMap<String, Account>()
+    private val links = ConcurrentHashMap<String, AccountLink>()
+    private val debits = ConcurrentHashMap<String, Pair<LocalDate, DebitApproved>>()
+    private val transfers = ConcurrentHashMap<String, Pair<LocalDate, TransferReceipt>>()
+    private val cash = ConcurrentHashMap<String, Triple<LocalDate, Long, Long>>()  // ref -> date, amount, fee
+    private val reports = ConcurrentHashMap<LocalDate, String>()
+    private val swntqAccount = AtomicLong(props.egyptPost.mockOpeningBalance)
 
     companion object {
         const val DECLINE_AMOUNT = 1313L
         const val TIMEOUT_AMOUNT = 9999L
     }
 
-    override fun openWallet(req: OpenWalletRequest): RailResult<ExternalWalletRef> {
+    override fun linkAccount(req: LinkAccountRequest): RailResult<AccountLink> {
         latency()
-        return RailResult.Success(wallets.computeIfAbsent(req.idempotencyKey) { ExternalWalletRef("EPW-${seq.incrementAndGet()}") })
-    }
-
-    override fun verifyKyc(req: KycRequest): RailResult<KycDecision> {
-        latency()
-        if (req.nationalId.length != 14 || !req.nationalId.all(Char::isDigit)) {
-            return RailResult.Declined("invalid_national_id", "National ID must be 14 digits")
+        links[req.idempotencyKey]?.let { return RailResult.Success(it) }
+        if (!req.accountNumber.matches(Regex("^\\d{10,16}$"))) {
+            return RailResult.Declined("invalid_account", "Egypt Post account number must be 10 to 16 digits")
         }
-        if (req.nationalId.startsWith("000")) return RailResult.Success(KycDecision(false, 1, "ID not matched (mock)"))
-        return RailResult.Success(KycDecision(true, 2, null))
+        val mandate = when {
+            req.accountNumber.endsWith("0000") -> MandateStatus.PENDING
+            req.accountNumber.endsWith("1111") -> MandateStatus.REJECTED
+            else -> MandateStatus.ACTIVE
+        }
+        val opening = if (req.accountNumber.endsWith("9999")) 1_000L else 500_000L
+        val acc = accounts.values.firstOrNull { it.number == req.accountNumber }
+            ?: Account("EPA-${seq.incrementAndGet()}", req.accountNumber, mandate, AtomicLong(opening)).also { accounts[it.ref] = it }
+        val link = AccountLink(acc.ref, "****" + req.accountNumber.takeLast(4), acc.mandate, "MND-${seq.incrementAndGet()}")
+        links[req.idempotencyKey] = link
+        return RailResult.Success(link)
     }
 
-    override fun confirmTopUp(req: TopUpRequest): RailResult<TopUpConfirmation> {
+    override fun mandateStatus(accountRef: String): RailResult<MandateStatus> {
         latency()
-        topUps[req.idempotencyKey]?.let { return RailResult.Success(it) }
+        val acc = accounts[accountRef] ?: return RailResult.Declined("unknown_account", "Unknown account")
+        return RailResult.Success(acc.mandate)
+    }
+
+    override fun balanceInquiry(accountRef: String, amount: Long): RailResult<Boolean> {
+        latency()
+        val acc = accounts[accountRef] ?: return RailResult.Declined("unknown_account", "Unknown account")
+        return RailResult.Success(acc.mandate == MandateStatus.ACTIVE && acc.balance.get() >= amount)
+    }
+
+    override fun debitCustomer(req: DebitRequest): RailResult<DebitApproved> {
+        latency()
+        debits[req.idempotencyKey]?.let { return RailResult.Success(it.second) }
         when (req.amount) {
-            DECLINE_AMOUNT -> return RailResult.Declined("funds_not_received", "Egypt Post did not receive the funds (mock)")
+            DECLINE_AMOUNT -> return RailResult.Declined("debit_rejected", "Egypt Post rejected the debit (mock)")
             TIMEOUT_AMOUNT -> hang()
         }
-        val conf = TopUpConfirmation("EPT-${seq.incrementAndGet()}", req.amount)
-        if (topUps.putIfAbsent(req.idempotencyKey, conf) == null) {
-            float.addAndGet(req.amount)
-            topUpDates[conf.externalRef] = LocalDate.now(com.swntq.common.CAIRO)
+        val acc = accounts[req.accountRef] ?: return RailResult.Declined("unknown_account", "Unknown account")
+        if (acc.mandate != MandateStatus.ACTIVE) return RailResult.Declined("no_mandate", "Debit mandate is not active")
+        synchronized(acc) {
+            debits[req.idempotencyKey]?.let { return RailResult.Success(it.second) }
+            if (acc.balance.get() < req.amount) {
+                return RailResult.Declined("insufficient_balance", "Not enough balance in the Egypt Post account")
+            }
+            acc.balance.addAndGet(-req.amount)
+            // In-app debits land in SWNTQ's Egypt Post account; Egypt Post's in-app fee (if any) is taken from it.
+            swntqAccount.addAndGet(req.amount - fees.fee(FeeCodes.EGYPT_POST_IN_APP_DEBIT, req.amount))
+            val approved = DebitApproved("EPD-${seq.incrementAndGet()}", req.amount)
+            debits[req.idempotencyKey] = req.businessDate to approved
+            return RailResult.Success(approved)
         }
-        return RailResult.Success(topUps.getValue(req.idempotencyKey))
     }
 
-    override fun requestPayout(req: PayoutRequest): RailResult<PayoutReceipt> {
+    override fun transferToAccount(req: TransferRequest): RailResult<TransferReceipt> {
         latency()
-        payouts[req.idempotencyKey]?.let { return RailResult.Success(it.second) }
+        transfers[req.idempotencyKey]?.let { return RailResult.Success(it.second) }
         when (req.amount) {
-            DECLINE_AMOUNT -> return RailResult.Declined("payout_rejected", "Destination account rejected (mock)")
+            DECLINE_AMOUNT -> return RailResult.Declined("transfer_rejected", "Destination account rejected (mock)")
             TIMEOUT_AMOUNT -> hang()
         }
-        val receipt = PayoutReceipt("EPP-${seq.incrementAndGet()}", req.amount)
-        if (payouts.putIfAbsent(req.idempotencyKey, req.businessDate to receipt) == null) float.addAndGet(-req.amount)
-        return RailResult.Success(payouts.getValue(req.idempotencyKey).second)
+        val to = accounts[req.toAccountRef] ?: return RailResult.Declined("unknown_account", "Unknown account")
+        synchronized(swntqAccount) {
+            transfers[req.idempotencyKey]?.let { return RailResult.Success(it.second) }
+            if (swntqAccount.get() < req.amount) {
+                return RailResult.Declined("insufficient_prefund", "SWNTQ's Egypt Post account balance is too low")
+            }
+            swntqAccount.addAndGet(-req.amount)
+            to.balance.addAndGet(req.amount)
+            val receipt = TransferReceipt("EPX-${seq.incrementAndGet()}", req.amount)
+            transfers[req.idempotencyKey] = req.businessDate to receipt
+            return RailResult.Success(receipt)
+        }
     }
 
-    override fun fetchSettlementFile(date: LocalDate): RailResult<SettlementFile> {
+    override fun swntqAccountBalance(): RailResult<Long> {
         latency()
-        val lines = payouts.values.filter { it.first == date }
-            .map { SettlementLine(it.second.externalRef, "PAYOUT", it.second.amount) } +
-            topUps.values.filter { topUpDates[it.externalRef] == date }
-                .map { SettlementLine(it.externalRef, "TOPUP", it.amount) }
-        return RailResult.Success(SettlementFile(date, lines.sortedBy { it.externalRef }, float.get()))
+        return RailResult.Success(swntqAccount.get())
+    }
+
+    override fun submitSettlementReport(date: LocalDate, csv: String): RailResult<String> {
+        latency()
+        reports[date] = csv
+        return RailResult.Success("EPR-$date")
+    }
+
+    override fun fetchStatement(date: LocalDate): RailResult<EgyptPostStatement> {
+        latency()
+        val lines = mutableListOf<StatementLine>()
+        var net = 0L
+        for ((ref, c) in cash) if (c.first == date) {
+            lines += StatementLine(ref, StatementKind.CASH_COLLECTION, c.second)
+            lines += StatementLine("$ref-FEE", StatementKind.FEE, c.third)
+            net += c.second - c.third
+        }
+        for ((_, d) in debits) if (d.first == date) {
+            lines += StatementLine(d.second.debitRef, StatementKind.IN_APP_DEBIT, d.second.amount)
+            val fee = fees.fee(FeeCodes.EGYPT_POST_IN_APP_DEBIT, d.second.amount)
+            if (fee > 0) lines += StatementLine("${d.second.debitRef}-FEE", StatementKind.FEE, fee)
+        }
+        for ((_, t) in transfers) if (t.first == date) {
+            lines += StatementLine(t.second.transferRef, StatementKind.MERCHANT_TRANSFER, t.second.amount)
+        }
+        if (net != 0L) lines += StatementLine("EPB-$date", StatementKind.BANK_TRANSFER, net)
+        return RailResult.Success(EgyptPostStatement(date, lines.sortedBy { it.ref }, net, swntqAccount.get()))
     }
 
     override fun health() = RailHealth(true, "mock")
+
+    /** Called by the mock post office (dev only) when a clerk takes cash: Egypt Post's own record of it. */
+    fun recordCashCollection(ref: String, businessDate: LocalDate, amount: Long, fee: Long) {
+        cash.putIfAbsent(ref, Triple(businessDate, amount, fee))
+    }
+
+    /** Test hook: what SWNTQ last reported for a date. */
+    fun reportFor(date: LocalDate): String? = reports[date]
 
     private fun latency() {
         val ms = props.egyptPost.mockLatencyMs

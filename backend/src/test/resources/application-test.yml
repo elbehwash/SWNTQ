@@ -6,8 +6,15 @@ swntq:
   security:
     jwt-secret: test-secret-0123456789abcdef0123456789
     otp-dev-echo: true
+    data-key: dGVzdC1kYXRhLWtleS0zMi1ieXRlcy1sb25nLW9rISE=
+    lookup-pepper: test-lookup-pepper-0123456789abcdef0123
   rails:
     egypt-post:
       timeout-ms: 500
       mock-latency-ms: 0
-  settlement.cron: "-"
+      inbound-hmac-secret: test-egypt-post-hmac-secret-0123456789abcdef
+  settlement:
+    morning-cron: "-"
+    afternoon-cron: "-"
+  treasury:
+    initial-delay-ms: 3600000

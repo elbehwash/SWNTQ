@@ -24,6 +24,10 @@ data class SecurityProperties(
     val refreshTokenDays: Long = 30,
     /** Dev only: return the OTP in the API response instead of sending an SMS. */
     val otpDevEcho: Boolean = false,
+    /** AES-256 key (base64, 32 bytes) for field-level encryption of national IDs. From Vault in production. */
+    val dataKey: String,
+    /** HMAC key for national-ID lookup hashes, at least 32 characters. From Vault in production. */
+    val lookupPepper: String,
     /** Require a device signature on payment requests. Off only in local tests of raw HTTP. */
     val requireDeviceSignature: Boolean = true,
 )
@@ -51,6 +55,8 @@ class SecurityConfig(private val props: SecurityProperties) {
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
             .authorizeHttpRequests {
                 it.requestMatchers("/v1/auth/otp/**", "/v1/auth/refresh", "/actuator/health").permitAll()
+                // Egypt Post's calls are authenticated by HMAC signature (and mutual TLS at the gateway), not by user tokens.
+                it.requestMatchers("/partner/egypt-post/**").permitAll()
                 it.requestMatchers("/v1/admin/**").hasRole("ADMIN")
                 it.requestMatchers("/v1/merchant/**").hasRole("MERCHANT")
                 it.requestMatchers("/v1/wallet/**", "/v1/payments/**", "/v1/qr/**").hasRole("CUSTOMER")

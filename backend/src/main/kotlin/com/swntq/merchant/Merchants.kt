@@ -30,7 +30,8 @@ import java.util.UUID
 
 data class Merchant(
     val id: UUID, val ownerId: UUID, val name: String, val category: String, val staticQrCode: String,
-    val feeBps: Int, val payoutIban: String?,
+    /** Per-merchant fee override in basis points; null means the MERCHANT_FEE rule applies. */
+    val feeBps: Int?, val payoutIban: String?,
 )
 
 data class MerchantDashboard(
@@ -94,7 +95,7 @@ class MerchantService(private val jdbc: JdbcClient, private val ledger: LedgerSe
             .query { rs, _ ->
                 Merchant(
                     rs.getObject(1, UUID::class.java), rs.getObject(2, UUID::class.java), rs.getString(3), rs.getString(4),
-                    rs.getString(5), rs.getInt(6), rs.getString(7),
+                    rs.getString(5), rs.getObject(6) as Int?, rs.getString(7),
                 )
             }.optional().orElse(null)
 }

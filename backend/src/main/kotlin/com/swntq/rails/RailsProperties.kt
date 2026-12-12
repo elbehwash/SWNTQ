@@ -9,8 +9,12 @@ data class RailsProperties(val egyptPost: EgyptPost = EgyptPost()) {
         val baseUrl: String = "",
         val timeoutMs: Long = 3000,
         val mockLatencyMs: Long = 50,
-        /** Egypt Post's share of collected fees, in basis points (5000 = 50%). Placeholder until terms are signed. */
-        val feeShareBps: Int = 5000,
+        /** Opening balance of SWNTQ's Egypt Post account in the mock (prefunding), piastres. */
+        val mockOpeningBalance: Long = 100_000_000,
+        /** Shared secret Egypt Post uses to sign its calls to SWNTQ (plus mutual TLS at the gateway). From Vault. */
+        val inboundHmacSecret: String = "",
+        /** Max age of an inbound request timestamp, to stop replays. */
+        val inboundMaxSkewSeconds: Long = 300,
         val breakerFailureThreshold: Int = 5,
         val breakerOpenMs: Long = 30_000,
     )
