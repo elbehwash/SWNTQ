@@ -14,6 +14,7 @@ Technical design: https://claude.ai/artifact/JkfDaBRotSEK9b6jK49M6B
 | `packages/swntq_core/` | Shared Flutter code: API client, device signing key, sign-in and PIN screens, strings, theme |
 | `infra/` | Docker Compose for local development |
 | `.github/workflows/` | CI: backend tests on PostgreSQL, Flutter analyze and tests |
+| `docs/egypt-post-api.md` | The interface specification Egypt Post builds to |
 | `swntq test cases.docx` | Test-case matrix (48 cases in 7 areas) |
 
 ## Run it locally
@@ -36,7 +37,7 @@ cd apps/merchant && flutter run
 # a real phone or a server: flutter run --dart-define=API_BASE_URL=https://your-server
 ```
 
-Try the full loop: sign up in the merchant app, register a business, type an amount and press Charge. Sign up in the customer app, top up, tap Scan & pay and scan the QR (on an emulator, use the keyboard icon to paste the code). The merchant screen turns green when the payment lands.
+Try the full loop: sign up in the merchant app, register a business, type an amount and press Charge. Sign up in the customer app, tap Top up and use the test button to simulate cash at a post office, tap Scan & pay and scan the QR (on an emulator, use the keyboard icon to paste the code). The merchant screen turns green when the payment lands.
 
 ## Tests
 
@@ -49,24 +50,36 @@ cd apps/customer && flutter test; cd ../merchant && flutter test
 
 ## Egypt Post
 
-All calls go through `EgyptPostGateway` (`backend/src/main/kotlin/com/swntq/rails`). The mock runs by default (`EGYPT_POST_MODE=mock`). When Egypt Post shares its API, implement `LiveEgyptPostGateway` and switch to `EGYPT_POST_MODE=live`.
+The integration follows the signed contract (11 Feb 2024) and Annex 2 (11 Feb 2026). The interface Egypt Post builds to is in [docs/egypt-post-api.md](docs/egypt-post-api.md).
 
-The mock has fixed test amounts:
+- **Top-up:** cash at any post office. The clerk looks the customer up by phone or national ID, takes the cash, and Egypt Post confirms it to SWNTQ (`/partner/egypt-post/v1/...`, HMAC-signed, idempotent). In debug builds the customer app has a button that plays the clerk.
+- **Pay:** from the SWNTQ balance, or straight from the customer's Egypt Post current account under a signed debit mandate.
+- **Fees:** versioned tables with effective dates (`/v1/admin/fees`). Egypt Post charges 0.07% + EGP 1, minimum EGP 6, per cash collection; the in-app debit fee is not agreed yet and is zero until it is. SWNTQ's merchant fee is 1.5%. There is no fee split.
+- **Settlement:** business dates skip Friday, Saturday and holidays. Each working-day morning SWNTQ pays merchants to their Egypt Post accounts and sends Egypt Post the report for the previous business date. On the value date (one working day later) it reconciles Egypt Post's statement, books what reached the bank, and queues every difference with a 3-working-day due date (`/v1/admin/settlement/exceptions`).
+- **Prefunding:** SWNTQ's Egypt Post account must hold one day of debits; a monitor raises alerts (`/v1/admin/treasury`).
 
-| Amount | Result |
+All calls to Egypt Post go through `EgyptPostGateway` (`backend/src/main/kotlin/com/swntq/rails`). The mock runs by default (`EGYPT_POST_MODE=mock`); implement `LiveEgyptPostGateway` when Egypt Post's endpoint exists.
+
+The mock has fixed test values:
+
+| Value | Result |
 | --- | --- |
-| EGP 13.13 | Top-up or payout declined |
-| EGP 99.99 | Egypt Post does not answer (timeout); the top-up stays pending |
-| National ID starting with 000 | KYC fails |
+| Account number ending 0000 | Debit mandate pending |
+| Account number ending 1111 | Debit mandate rejected |
+| Account number ending 9999 | Account holds only EGP 10 |
+| Debit or transfer of EGP 13.13 | Declined |
+| Debit or transfer of EGP 99.99 | Egypt Post does not answer (timeout) |
 
 ## Placeholders to replace before the pilot
 
-- Merchant fee 1.5% and Egypt Post's 50% share of fees: set from the signed agreement.
+- Egypt Post's in-app debit fee and the tax on its fees: add fee rules once agreed.
+- SWNTQ's 1.5% merchant fee: a business decision.
 - Wallet limits per KYC tier (`swntq.limits`): must match the CBE limits Egypt Post applies.
+- Islamic holidays: add each year through `/v1/admin/calendar/holidays` when announced.
 - SMS sender (`LoggingSmsSender`): connect an Egyptian SMS gateway.
 - Device key: move key generation into the phone's secure hardware (StrongBox / Secure Enclave).
 - Live merchant events are per server; add Redis pub/sub when running more than one backend node.
-- Secrets (`JWT_SECRET`, database password) come from Vault in production, never from the repository.
+- Secrets (`JWT_SECRET`, `DATA_KEY`, `LOOKUP_PEPPER`, `EGYPT_POST_HMAC_SECRET`, database password) come from Vault in production, never from the repository.
 
 ## Security rules in the code
 
@@ -74,4 +87,6 @@ The mock has fixed test amounts:
 - Every money movement is one balanced, append-only ledger entry; the database refuses edits and deletes.
 - Payments and top-ups carry an `Idempotency-Key` and are signed by a key held on the phone.
 - PIN is hashed with Argon2 and locks for 30 minutes after 5 wrong tries.
-- Nightly settlement reconciles payouts, top-ups and the float against Egypt Post's file.
+- National ID numbers are stored only as a keyed hash (for branch lookup) and AES-GCM ciphertext.
+- Egypt Post's calls are verified by HMAC signature and timestamp, plus mutual TLS at the gateway.
+- Daily reconciliation matches every cash collection, in-app debit and merchant transfer against Egypt Post's statement.

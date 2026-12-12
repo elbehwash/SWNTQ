@@ -89,7 +89,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: FilledButton.icon(
                   icon: const Icon(Icons.qr_code_scanner),
                   label: Text(s.t('wallet.pay')),
-                  onPressed: () => _open(ScanScreen(api: widget.api)),
+                  onPressed: () => _open(ScanScreen(api: widget.api, egyptPost: _wallet?['egyptPost'] as Map<String, dynamic>?)),
                 ),
               ),
               const SizedBox(width: 12),
@@ -102,6 +102,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ]),
+            const SizedBox(height: 12),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.account_balance_outlined),
+                title: Text(s.t('ep.title')),
+                subtitle: Text(_wallet?['egyptPost'] == null
+                    ? s.t('ep.notLinked')
+                    : '${_wallet!['egyptPost']['accountMasked']} · ${s.t('ep.mandate.${_wallet!['egyptPost']['mandateStatus']}')}'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _open(EgyptPostLinkScreen(api: widget.api)),
+              ),
+            ),
             const SizedBox(height: 24),
             Text(s.t('wallet.history'), style: Theme.of(context).textTheme.titleMedium),
             if (_history.isEmpty)

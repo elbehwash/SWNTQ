@@ -24,8 +24,9 @@ void main() {
 
   test('customer pays merchant by QR and the merchant hears it live', () async {
     final customer = await signUp(AppRole.customer, 'Mona');
-    final top = await customer.signedPost('/v1/wallet/topups', {'amount': 50000, 'method': 'POST_OFFICE_CASH'});
-    expect(top['status'], 'COMPLETED');
+    // Cash at the post office (the backend's dev post office plays the clerk).
+    final top = await customer.post('/v1/dev/post-office/cash', {'amount': 50000});
+    expect(top['status'], 'ACCEPTED');
 
     final merchant = await signUp(AppRole.merchant, 'Ahmed');
     await merchant.post('/v1/merchant', {'name': 'Fool & Falafel', 'category': 'RESTAURANT'});
@@ -44,6 +45,14 @@ void main() {
     expect(event.json['intentId'], intent['id']);
     expect(event.json['payerName'], 'Mona');
     stream.close();
+
+    // Link an Egypt Post account and pay from it directly.
+    final link = await customer.post('/v1/egypt-post/link', {'nationalId': '2900101${Random().nextInt(8999999) + 1000000}', 'accountNumber': '4455667788'});
+    expect(link['mandateStatus'], 'ACTIVE');
+    final fromEp = await merchant.post('/v1/merchant/payment-intents', {'amount': 2000});
+    final r2 = await customer.signedPost('/v1/payments', {'intentId': fromEp['id'], 'pin': '482913', 'source': 'EGYPT_POST_ACCOUNT'});
+    expect(r2['source'], 'EGYPT_POST_ACCOUNT');
+    expect(r2['balanceAfter'], isNull);
 
     // Wrong PIN is rejected with a code the app translates.
     final again = await merchant.post('/v1/merchant/payment-intents', {'amount': 100});

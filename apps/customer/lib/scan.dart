@@ -6,8 +6,9 @@ import 'pay.dart';
 
 /// Scans a merchant QR (static shop code or a one-time payment request) and opens the payment screen.
 class ScanScreen extends StatefulWidget {
-  const ScanScreen({super.key, required this.api});
+  const ScanScreen({super.key, required this.api, this.egyptPost});
   final ApiClient api;
+  final Map<String, dynamic>? egyptPost;
 
   @override
   State<ScanScreen> createState() => _ScanScreenState();
@@ -26,7 +27,7 @@ class _ScanScreenState extends State<ScanScreen> {
       await _controller.stop();
       if (!mounted) return;
       await Navigator.of(context).pushReplacement(
-        MaterialPageRoute<void>(builder: (_) => PayScreen(api: widget.api, payee: payee)),
+        MaterialPageRoute<void>(builder: (_) => PayScreen(api: widget.api, payee: payee, egyptPost: widget.egyptPost)),
       );
     } catch (e) {
       if (mounted) showError(context, e);

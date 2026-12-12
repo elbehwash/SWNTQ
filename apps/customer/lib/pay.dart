@@ -5,9 +5,11 @@ import 'package:uuid/uuid.dart';
 /// Confirms a payment with the PIN. The idempotency key is fixed for this screen, so a retry after a
 /// dropped connection returns the original result instead of paying twice.
 class PayScreen extends StatefulWidget {
-  const PayScreen({super.key, required this.api, required this.payee});
+  const PayScreen({super.key, required this.api, required this.payee, this.egyptPost});
   final ApiClient api;
   final Map<String, dynamic> payee;
+  /// The linked Egypt Post account, if any. With an active mandate the customer can pay from it.
+  final Map<String, dynamic>? egyptPost;
 
   @override
   State<PayScreen> createState() => _PayScreenState();
@@ -18,6 +20,9 @@ class _PayScreenState extends State<PayScreen> {
   final _amount = TextEditingController();
   bool _busy = false;
   bool _askPin = false;
+  late String _source = _canUseEgyptPost ? 'EGYPT_POST_ACCOUNT' : 'WALLET';
+
+  bool get _canUseEgyptPost => widget.egyptPost?['mandateStatus'] == 'ACTIVE';
   Map<String, dynamic>? _receipt;
 
   int? get _fixedAmount => widget.payee['amount'] as int?;
@@ -28,6 +33,7 @@ class _PayScreenState extends State<PayScreen> {
     try {
       final body = <String, dynamic>{
         'pin': pin,
+        'source': _source,
         if (widget.payee['intentId'] != null) 'intentId': widget.payee['intentId'],
         if (widget.payee['intentId'] == null) 'merchantCode': widget.payee['merchantCode'],
         if (widget.payee['intentId'] == null) 'amount': _amountValue,
@@ -60,7 +66,10 @@ class _PayScreenState extends State<PayScreen> {
                 Text(Money.format(_receipt!['amount'] as int, locale: s.lang), style: theme.textTheme.displaySmall),
                 Text(_receipt!['merchantName'] as String),
                 const SizedBox(height: 16),
-                Text('${s.t('pay.newBalance')}: ${Money.format(_receipt!['balanceAfter'] as int, locale: s.lang)}'),
+                if (_receipt!['balanceAfter'] != null)
+                  Text('${s.t('pay.newBalance')}: ${Money.format(_receipt!['balanceAfter'] as int, locale: s.lang)}')
+                else
+                  Text('${s.t('pay.from')}: ${s.t('pay.fromEp')}'),
                 const SizedBox(height: 32),
                 FilledButton(onPressed: () => Navigator.of(context).pop(), child: Text(s.t('common.done'))),
               ],
@@ -92,6 +101,19 @@ class _PayScreenState extends State<PayScreen> {
               decoration: InputDecoration(labelText: s.t('topup.amount')),
               onChanged: (_) => setState(() {}),
             ),
+          if (_canUseEgyptPost) ...[
+            const SizedBox(height: 16),
+            Text(s.t('pay.from')),
+            const SizedBox(height: 8),
+            SegmentedButton<String>(
+              segments: [
+                ButtonSegment(value: 'EGYPT_POST_ACCOUNT', label: Text(s.t('pay.fromEp')), icon: const Icon(Icons.account_balance)),
+                ButtonSegment(value: 'WALLET', label: Text(s.t('pay.fromWallet')), icon: const Icon(Icons.wallet)),
+              ],
+              selected: {_source},
+              onSelectionChanged: _askPin ? null : (v) => setState(() => _source = v.first),
+            ),
+          ],
           const SizedBox(height: 24),
           if (!_askPin)
             FilledButton(

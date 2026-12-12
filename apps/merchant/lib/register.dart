@@ -12,7 +12,6 @@ class RegisterScreen extends StatefulWidget {
 
 class _RegisterScreenState extends State<RegisterScreen> {
   final _name = TextEditingController();
-  final _iban = TextEditingController();
   String _category = 'RESTAURANT';
   bool _busy = false;
 
@@ -23,7 +22,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
       await widget.api.post('/v1/merchant', {
         'name': _name.text.trim(),
         'category': _category,
-        if (_iban.text.trim().isNotEmpty) 'payoutIban': _iban.text.trim().replaceAll(' ', ''),
       });
       widget.onDone();
     } catch (e) {
@@ -51,12 +49,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 DropdownMenuItem(value: c, child: Text(s.t('cat.$c'))),
             ],
             onChanged: (v) => setState(() => _category = v!),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _iban,
-            textDirection: TextDirection.ltr,
-            decoration: InputDecoration(labelText: s.t('merchant.iban'), hintText: 'EG..'),
           ),
           const SizedBox(height: 24),
           FilledButton(onPressed: _busy ? null : _submit, child: Text(s.t('common.continue'))),

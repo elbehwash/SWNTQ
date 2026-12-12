@@ -33,6 +33,13 @@ class _HomeScreenState extends State<HomeScreen> {
         title: Text(s.t('app.merchant')),
         actions: [
           IconButton(
+            tooltip: s.t('ep.title'),
+            icon: const Icon(Icons.account_balance_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => EgyptPostLinkScreen(api: widget.api)),
+            ),
+          ),
+          IconButton(
             tooltip: s.t('common.signout'),
             icon: const Icon(Icons.logout),
             onPressed: () async {

@@ -15,6 +15,8 @@ class SalesTab extends StatefulWidget {
 
 class _SalesTabState extends State<SalesTab> {
   Map<String, dynamic>? _dash;
+  Map<String, dynamic>? _link;
+  bool _linkLoaded = false;
   List<dynamic> _payments = [];
   StreamSubscription<ServerEvent>? _sub;
 
@@ -35,8 +37,11 @@ class _SalesTabState extends State<SalesTab> {
     try {
       final d = await widget.api.get('/v1/merchant');
       final p = await widget.api.get('/v1/merchant/payments?limit=50');
+      final l = await widget.api.get('/v1/egypt-post/link') as Map<String, dynamic>;
       if (!mounted) return;
       setState(() {
+        _link = l['link'] as Map<String, dynamic>?;
+        _linkLoaded = true;
         _dash = d as Map<String, dynamic>;
         _payments = p as List<dynamic>;
       });
@@ -75,6 +80,22 @@ class _SalesTabState extends State<SalesTab> {
             stat(s.t('merchant.pending'), m('pendingBalance')),
             stat(s.t('merchant.available'), m('availableBalance')),
           ]),
+          if (_linkLoaded && _link == null)
+            Card(
+              color: Theme.of(context).colorScheme.errorContainer,
+              child: ListTile(
+                leading: const Icon(Icons.warning_amber),
+                title: Text(s.t('ep.notLinked')),
+                subtitle: Text(s.t('ep.whyMerchant')),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => EgyptPostLinkScreen(api: widget.api)),
+                  );
+                  _load();
+                },
+              ),
+            ),
           const SizedBox(height: 16),
           Text(s.t('merchant.payments'), style: Theme.of(context).textTheme.titleMedium),
           for (final p in _payments.cast<Map<String, dynamic>>())
