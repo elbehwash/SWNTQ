@@ -1,2 +1,0 @@
-# SWNTQ
-SWNTQ Repo
