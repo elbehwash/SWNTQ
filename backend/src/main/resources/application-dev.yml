@@ -1,0 +1,5 @@
+# Local development: mock Egypt Post, OTP shown in the API response, a throwaway JWT secret.
+swntq:
+  security:
+    jwt-secret: dev-only-secret-change-me-0123456789abcdef
+    otp-dev-echo: true
