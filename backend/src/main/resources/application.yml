@@ -1,0 +1,30 @@
+spring:
+  application.name: swntq
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/swntq}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:}
+    hikari.maximum-pool-size: ${DB_POOL:20}
+  flyway.enabled: true
+  threads.virtual.enabled: true
+  jackson:
+    default-property-inclusion: non_null
+
+server:
+  shutdown: graceful
+
+management:
+  endpoints.web.exposure.include: health,info,prometheus
+  endpoint.health.probes.enabled: true
+
+swntq:
+  security:
+    jwt-secret: ${JWT_SECRET}
+    otp-dev-echo: ${OTP_DEV_ECHO:false}
+  rails:
+    egypt-post:
+      mode: ${EGYPT_POST_MODE:mock}
+      base-url: ${EGYPT_POST_BASE_URL:}
+      timeout-ms: 3000
+      mock-latency-ms: 50
+      fee-share-bps: 5000
