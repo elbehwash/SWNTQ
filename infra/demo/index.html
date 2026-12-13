@@ -53,7 +53,7 @@ details{margin-top:18px}summary{cursor:pointer;font-weight:600}
 </head>
 <body>
 <header><div class="bar">
-  <div class="brand"><img src="logo.png" alt="SWNTQ"><div><h1>App demo</h1><p>The customer app and the restaurant's point of sale, running side by side on a built-in test backend.</p></div></div>
+  <div class="brand"><img src="logo.png" alt="SWNTQ"><div><h1>App demo</h1><p>The customer app and the shop's point of sale (restaurants, cafés, grocery, pharmacies, retail and services), running side by side on a built-in test backend.</p></div></div>
   <div class="tools" role="group" aria-label="Language and reset">
     <button id="en" aria-pressed="true">English</button>
     <button id="ar" aria-pressed="false">العربية</button>
@@ -63,15 +63,16 @@ details{margin-top:18px}summary{cursor:pointer;font-weight:600}
 <main>
   <section class="phone"><h2>Customer app <span>SWNTQ</span></h2><div class="frame"><iframe id="cust" title="Customer app" src="customer/index.html?lang=en"></iframe></div></section>
   <section class="phone tablet">
-    <h2>Restaurant tablet <span>SWNTQ Business</span></h2>
+    <h2>Shop tablet <span>SWNTQ Business</span></h2>
     <div class="views" role="group" aria-label="Open the tablet on">
       <button data-view="" aria-pressed="true">Register</button>
       <button data-view="orders" aria-pressed="false">Orders</button>
       <button data-view="kitchen" aria-pressed="false">Kitchen screen</button>
+      <button data-view="calendar" aria-pressed="false">Calendar</button>
       <button data-view="office" aria-pressed="false">Back office</button>
       <a id="site" href="merchant/index.html?view=office&amp;lang=en" target="_blank" rel="noopener">Open the back office as a full website ↗</a>
     </div>
-    <div class="frame"><iframe id="merch" title="Restaurant point of sale" src="merchant/index.html?lang=en"></iframe></div>
+    <div class="frame"><iframe id="merch" title="Shop point of sale" src="merchant/index.html?lang=en"></iframe></div>
   </section>
   <section class="script">
     <h2>Test script</h2>
@@ -104,7 +105,7 @@ details{margin-top:18px}summary{cursor:pointer;font-weight:600}
     <h3>4. Order from the customer app</h3>
     <ol>
       <li><b class="who m">Shop</b>Back office › Settings › turn on "Take orders from the app" › Save.</li>
-      <li><b class="who c">Customer</b>Order food › Abou Tarek Grill › add dishes › View order › Place order and pay › PIN.</li>
+      <li><b class="who c">Customer</b>Shops › Abou Tarek Grill › add dishes › View order › Place order and pay › PIN.</li>
       <li><b class="who m">Shop</b>Orders shows the new app order with a 5-minute countdown. Tap Accept. It appears on the Kitchen screen.</li>
       <li><b class="who m">Shop</b>Kitchen: Start, then Ready. <b class="who c">Customer</b>The order screen moves to "Ready for pickup".</li>
       <li><b class="who c">Customer</b>Order from a table: Scan &amp; pay › "Table 5 QR" (stands in for the QR printed on the table). The order goes to table 5.</li>
@@ -118,6 +119,16 @@ details{margin-top:18px}summary{cursor:pointer;font-weight:600}
       <li><b class="who m">Shop</b>Orders › open a paid order › Refund (to the SWNTQ wallet or cash from the drawer).</li>
       <li><b class="who m">Shop</b>Cash drawer › Close session: count the cash; a difference needs a note. You get the Z report.</li>
       <li><b class="who m">Shop</b>Sales report, session history, and the audit log with "Check integrity".</li>
+    </ol>
+    <h3>6. Other kinds of business</h3>
+    <p>To try another type, tap "Start over" at the top (or ⋮ › Sign out on the tablet) and register a new business with another mobile number, such as <code>01012340001</code>. Choosing the type loads the right register and sample catalog. Each sale needs an open cash drawer.</p>
+    <ol>
+      <li><b class="who m">Grocery</b>Register opens on a counter sale (no tables). Type the scale label <code>2000104007504</code> in the search box and press Enter: 0.750 kg of bananas. Or tap the scan icon and pick a code. Pay, then Back office › Stock: bananas and butter show as low stock, and History shows the sale.</li>
+      <li><b class="who m">Pharmacy</b>Amoxicillin has an Rx tag: enter the prescription number and pick Strip or Box. Back office › Stock › Expiring soon shows batches by expiry date; the oldest sells first, expired batches never sell. Receive stock asks for the batch number and expiry date.</li>
+      <li><b class="who m">Retail</b>Cotton T-shirt: pick size and colour; S · Navy is out of stock and greyed out. Each size and colour has its own barcode and stock (Back office › Products › Cotton T-shirt). Orders › Refund can go to Store credit, which pays for the exchange.</li>
+      <li><b class="who m">Café</b>Counter sales with order numbers; Send goes to the Bar screen. Hold keeps a sale aside while you serve the next customer.</li>
+      <li><b class="who m">Services</b>Back office › Settings › turn on "Take orders from the app" › Save. <b class="who c">Customer</b>Shops › the barber › Haircut › Book: pick a day, Karim or Youssef, and a time. <b class="who m">Shop</b>Calendar shows the booking; Check out turns it into a bill paid after the visit. New appointment books a walk-in.</li>
+      <li><b class="who c">Customer</b>Shops can be filtered by type, and booking can be cancelled from "Your bookings".</li>
     </ol>
     </div>
     </div>

@@ -31,7 +31,7 @@ data class AdjustBody(val productId: UUID, val key: String = "", val batchId: UU
 
 data class StockMove(
     val id: UUID, val productName: String, val key: String, val batchNo: String?, val qty: Int, val reason: String, val note: String?,
-    val cost: Long?, val staffName: String?, val at: java.time.Instant,
+    val cost: Long?, val staffName: String?, val at: java.time.Instant, val unit: String = "EACH",
 )
 
 /**
@@ -253,13 +253,13 @@ class StockService(
 
     fun moves(merchantId: UUID, productId: UUID?, limit: Int): List<StockMove> =
         jdbc.sql(
-            """SELECT m.id, p.name, m.stock_key, b.batch_no, m.qty, m.reason, m.note, m.cost, s.name, m.created_at
+            """SELECT m.id, p.name, m.stock_key, b.batch_no, m.qty, m.reason, m.note, m.cost, s.name, m.created_at, p.unit
                FROM pos_stock_move m JOIN pos_product p ON p.id = m.product_id LEFT JOIN pos_stock_batch b ON b.id = m.batch_id
                LEFT JOIN pos_staff s ON s.id = m.staff_id
                WHERE m.merchant_id = ? AND (CAST(? AS UUID) IS NULL OR m.product_id = ?) ORDER BY m.created_at DESC LIMIT ?""",
         ).args(merchantId, productId, productId, limit.coerceIn(1, 500)).query { rs, _ ->
             StockMove(rs.getObject(1, UUID::class.java), rs.getString(2), rs.getString(3), rs.getString(4), rs.getInt(5), rs.getString(6),
-                rs.getString(7), rs.getObject(8) as Long?, rs.getString(9), rs.getTimestamp(10).toInstant())
+                rs.getString(7), rs.getObject(8) as Long?, rs.getString(9), rs.getTimestamp(10).toInstant(), rs.getString(11))
         }.list()
 
     /** Sample batches for the sample catalog: [days] from today, negative for one already expired (to show the alert). */

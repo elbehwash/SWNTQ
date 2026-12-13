@@ -204,7 +204,7 @@ class SectorsTest {
         assertEquals(true, settings["useAppointments"])
         m.put("/v1/pos/settings", settings + mapOf("onlineOrdering" to true, "openingHours" to (1..7).associate { it.toString() to listOf("10:00", "22:00") }))
         val bookable = m.get("/v1/pos/staff").list!!.filter { it["bookable"] == true }
-        assertEquals(3, bookable.size) // the owner, Karim and Youssef
+        assertEquals(2, bookable.size) // Karim and Youssef; the owner can switch it on in Staff
 
         val c = Device(base, json, "CUSTOMER").also { it.signIn(); it.put("/v1/me", mapOf("fullName" to "Omar Client")) }
         val code = (m.get("/v1/merchant").body["merchant"] as Map<*, *>)["staticQrCode"]
@@ -223,7 +223,7 @@ class SectorsTest {
         assertEquals("BOOKED", booked.body["status"]); assertEquals("Omar Client", booked.body["customerName"])
         // Karim is no longer free at 10:00; the others are.
         val after = c.get("/v1/shops/$code/slots?productId=${haircut["id"]}&date=$tomorrow").list!![0]
-        assertEquals(2, (after["staff"] as List<*>).size)
+        assertEquals(listOf("Youssef"), (after["staff"] as List<*>).map { (it as Map<*, *>)["name"] })
         val clash = m.post("/v1/pos/appointments", mapOf("id" to UUID.randomUUID(), "staffId" to karim["id"], "productId" to p["Beard trim"]!!["id"],
             "startsAt" to first["startsAt"], "customerName" to "Walk-in"))
         assertEquals(409, clash.status)
@@ -244,7 +244,7 @@ class SectorsTest {
         val id2 = UUID.randomUUID()
         assertEquals(200, c.post("/v1/bookings", mapOf("id" to id2, "merchantCode" to code, "productId" to p["Hair colour"]!!["id"], "startsAt" to slots[4]["startsAt"])).status)
         assertEquals("CANCELLED", c.post("/v1/bookings/$id2/cancel", emptyMap<String, Any>()).body["status"])
-        assertNotNull(c.get("/v1/shops/$code/slots?productId=${haircut["id"]}&date=$tomorrow").list!!.firstOrNull { it["startsAt"] == slots[4]["startsAt"] && (it["staff"] as List<*>).size == 3 })
+        assertNotNull(c.get("/v1/shops/$code/slots?productId=${haircut["id"]}&date=$tomorrow").list!!.firstOrNull { it["startsAt"] == slots[4]["startsAt"] && (it["staff"] as List<*>).size == 2 })
     }
 }
 

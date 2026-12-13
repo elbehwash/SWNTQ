@@ -59,8 +59,6 @@ class SampleService(
         for (s in staff.filter { it["name"] !in existing }) {
             access.create(actor, s["name"] as String, StaffRole.valueOf(s["role"] as String), null, s["bookable"] == true)
         }
-        // The owner takes bookings too in a services business, so the calendar works from day one.
-        if (staff.any { it["bookable"] == true } && actor.atLeast(StaffRole.OWNER)) access.update(actor, access.owner(actor.merchantId).id, null, null, null, null, true)
         return catalog.menu(actor.merchantId)
     }
 }

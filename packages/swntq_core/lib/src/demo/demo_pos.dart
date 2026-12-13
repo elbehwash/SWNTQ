@@ -519,9 +519,6 @@ extension _Pos on DemoBackend {
       _list(p, 'staff').add({'id': _id(s, 'st'), 'merchantId': actor['merchantId'], 'name': st['name'], 'role': st['role'], 'pin': '',
         'active': true, 'wrong': 0, 'bookable': st['bookable'] == true});
     }
-    if (staff.any((st) => st['bookable'] == true)) {
-      _list(p, 'staff').firstWhere((x) => x['role'] == 'OWNER')['bookable'] = true;
-    }
     _audit(p, actor, 'SAMPLE_MENU_LOADED', 'menu', null, {'type': settings['businessType']});
   }
 
@@ -560,7 +557,7 @@ extension _Pos on DemoBackend {
       {String? lineId, int? cost, String? note, Map<String, dynamic>? actor}) {
     final batch = batchId == null ? null : _list(p, 'batches').where((b) => b['id'] == batchId).firstOrNull;
     _list(p, 'stockMoves').add({
-      'id': 'mv${_list(p, 'stockMoves').length + 1}', 'productId': pr['id'], 'productName': pr['name'], 'key': key, 'batchId': batchId,
+      'id': 'mv${_list(p, 'stockMoves').length + 1}', 'productId': pr['id'], 'productName': pr['name'], 'unit': pr['unit'] ?? 'EACH', 'key': key, 'batchId': batchId,
       'batchNo': batch?['batchNo'], 'qty': qty, 'reason': reason, 'lineId': lineId, 'cost': cost, 'note': note, 'staffName': actor?['name'], 'at': _now(),
     });
   }

@@ -76,7 +76,7 @@ class _StockAdminState extends State<StockAdmin> {
                 _when(context, m['at'] as String),
                 if (m['note'] != null) '${m['note']}',
               ].join(' · ')),
-              trailing: Text('${(m['qty'] as int) > 0 ? '+' : ''}${m['qty']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+              trailing: Text('${(m['qty'] as int) > 0 ? '+' : '-'}${stockText((m['qty'] as int).abs(), m['unit'] as String? ?? 'EACH')}', style: const TextStyle(fontWeight: FontWeight.w600)),
             ),
         ]),
       );

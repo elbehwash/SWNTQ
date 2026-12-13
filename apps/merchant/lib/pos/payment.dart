@@ -166,7 +166,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       if ((_order['paid'] as int) > 0) Text(tr(context, 'Paid so far ${egp(context, _order['paid'] as int)} of ${egp(context, _order['total'] as int)}',
           'تم دفع ${egp(context, _order['paid'] as int)} من ${egp(context, _order['total'] as int)}')),
       const SizedBox(height: 16),
-      Row(children: [
+      if (widget.pos.useTables) Row(children: [
         Text(tr(context, 'Split equally', 'قسّم بالتساوي')),
         const SizedBox(width: 12),
         IconButton.outlined(onPressed: _parts > 1 ? () => setState(() { _parts--; _resetAmount(); }) : null, icon: const Icon(Icons.remove)),
