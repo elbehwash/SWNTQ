@@ -117,6 +117,27 @@ class _PaymentScreenState extends State<PaymentScreen> {
     }
   }
 
+  final _credit = TextEditingController();
+
+  /// Store credit from an earlier return (exchanges): spends up to the code's balance.
+  Future<void> _payCredit() async {
+    final code = _credit.text.trim();
+    if (code.isEmpty) return toast(context, tr(context, 'Enter the store credit code', 'أدخل كود الرصيد'));
+    setState(() => _busy = true);
+    try {
+      final r = (await widget.pos.api.post('/v1/pos/orders/${_order['id']}/credit', {'id': newId(), 'code': code}) as Map).cast<String, dynamic>();
+      setState(() {
+        _order = r;
+        _credit.clear();
+        _resetAmount();
+      });
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _requestQr() async {
     final amount = _payAmount;
     if (amount <= 0 || amount > _due) return toast(context, tr(context, 'Enter up to the amount due', 'أدخل مبلغًا لا يزيد عن المستحق'));
@@ -159,6 +180,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         segments: [
           ButtonSegment(value: 'CASH', icon: const Icon(Icons.payments_outlined), label: Text(tr(context, 'Cash', 'كاش'))),
           ButtonSegment(value: 'SWNTQ', icon: const Icon(Icons.qr_code_2), label: Text(tr(context, 'SWNTQ app', 'تطبيق سونتك')), enabled: !widget.offline),
+          ButtonSegment(value: 'CREDIT', icon: const Icon(Icons.card_giftcard), label: Text(tr(context, 'Store credit', 'رصيد المحل')), enabled: !widget.offline),
         ],
         selected: {_method},
         onSelectionChanged: (v) => setState(() { _method = v.first; _qr = null; }),
@@ -169,12 +191,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
       for (final p in (_order['payments'] as List).cast<Map>())
         ListTile(
           dense: true,
-          leading: Icon(p['method'] == 'CASH' ? Icons.payments_outlined : Icons.qr_code_2),
-          title: Text('${p['method'] == 'CASH' ? tr(context, 'Cash', 'كاش') : 'SWNTQ'}  ${egp(context, p['amount'] as int)}'),
+          leading: Icon(switch (p['method']) { 'CASH' => Icons.payments_outlined, 'CREDIT' => Icons.card_giftcard, _ => Icons.qr_code_2 }),
+          title: Text('${switch (p['method']) { 'CASH' => tr(context, 'Cash', 'كاش'), 'CREDIT' => tr(context, 'Store credit', 'رصيد المحل'), _ => 'SWNTQ' }}  ${egp(context, p['amount'] as int)}'),
           subtitle: p['change'] != null && (p['change'] as int) > 0 ? Text(tr(context, 'Change ${egp(context, p['change'] as int)}', 'الباقي ${egp(context, p['change'] as int)}')) : null,
         ),
     ]);
-    final right = Padding(padding: const EdgeInsets.all(20), child: _method == 'CASH' ? _cashPane() : _qrPane());
+    final right = Padding(padding: const EdgeInsets.all(20), child: switch (_method) { 'CASH' => _cashPane(), 'CREDIT' => _creditPane(), _ => _qrPane() });
     return Scaffold(
       appBar: AppBar(title: Text(tr(context, 'Payment · #${_order['number']}', 'الدفع · #${_order['number']}'))),
       body: wide
@@ -207,6 +229,21 @@ class _PaymentScreenState extends State<PaymentScreen> {
       ),
     ]);
   }
+
+  Widget _creditPane() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(tr(context, 'For an exchange: the code printed on the return slip (CR-…). The credit pays up to its balance; take the rest in cash or SWNTQ.',
+            'للاستبدال: الكود المطبوع على إيصال المرتجع (CR-…). الرصيد يغطي لحد قيمته، والباقي كاش أو سونتك.')),
+        const SizedBox(height: 16),
+        TextField(controller: _credit, textCapitalization: TextCapitalization.characters,
+            decoration: InputDecoration(labelText: tr(context, 'Store credit code', 'كود الرصيد'), prefixIcon: const Icon(Icons.card_giftcard))),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(60), backgroundColor: PosColors.brand),
+          onPressed: _busy ? null : _payCredit,
+          icon: const Icon(Icons.check),
+          label: Text(tr(context, 'Use store credit', 'استخدم الرصيد')),
+        ),
+      ]);
 
   Widget _qrPane() {
     if (_qr == null) {
@@ -251,7 +288,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
               style: FilledButton.styleFrom(minimumSize: const Size(260, 56), backgroundColor: PosColors.brand),
               onPressed: () => Navigator.pop(context, true),
               icon: const Icon(Icons.add),
-              label: Text(tr(context, 'New order', 'طلب جديد')),
+              label: Text(tr(context, 'New sale', 'بيع جديد')),
             ),
           ),
         ]),

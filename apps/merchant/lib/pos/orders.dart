@@ -109,7 +109,7 @@ class _OrderTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final o = order;
     final online = o['channel'] == 'ONLINE';
-    final where = o['tableName'] != null ? tr(context, 'Table ${o['tableName']}', 'طاولة ${o['tableName']}') : tr(context, 'Takeaway', 'تيك أواي');
+    final where = o['tableName'] != null ? tr(context, 'Table ${o['tableName']}', 'طاولة ${o['tableName']}') : serviceName(context, pos, 'TAKEAWAY');
     final at = DateTime.parse(o['createdAt'] as String).toLocal();
     final acceptBy = o['acceptBy'] == null ? null : DateTime.parse(o['acceptBy'] as String);
     final left = acceptBy?.difference(DateTime.now()).inSeconds;
@@ -230,12 +230,20 @@ class _RefundDialogState extends State<RefundDialog> {
             ListTile(
               dense: true,
               title: Text(l['name'] as String),
-              subtitle: Text(egp(context, l['unitPrice'] as int)),
+              subtitle: Text(l['unit'] == 'KG' ? qtyLabel((l['qty'] as int) - (l['refundedQty'] as int? ?? 0), 'KG') : egp(context, l['unitPrice'] as int)),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                IconButton(onPressed: (_qty[l['id']] ?? 0) > 0 ? () => setState(() => _qty[l['id'] as String] = _qty[l['id']]! - 1) : null, icon: const Icon(Icons.remove_circle_outline)),
-                Text('${_qty[l['id']] ?? 0}/${(l['qty'] as int) - (l['refundedQty'] as int? ?? 0)}'),
-                IconButton(onPressed: (_qty[l['id']] ?? 0) < (l['qty'] as int) - (l['refundedQty'] as int? ?? 0) ? () => setState(() => _qty[l['id'] as String] = (_qty[l['id']] ?? 0) + 1) : null,
-                    icon: const Icon(Icons.add_circle_outline)),
+                if (l['unit'] == 'KG')
+                  // Weighed items go back whole.
+                  Checkbox(
+                    value: (_qty[l['id']] ?? 0) > 0,
+                    onChanged: (v) => setState(() => _qty[l['id'] as String] = v == true ? (l['qty'] as int) - (l['refundedQty'] as int? ?? 0) : 0),
+                  )
+                else ...[
+                  IconButton(onPressed: (_qty[l['id']] ?? 0) > 0 ? () => setState(() => _qty[l['id'] as String] = _qty[l['id']]! - 1) : null, icon: const Icon(Icons.remove_circle_outline)),
+                  Text('${_qty[l['id']] ?? 0}/${(l['qty'] as int) - (l['refundedQty'] as int? ?? 0)}'),
+                  IconButton(onPressed: (_qty[l['id']] ?? 0) < (l['qty'] as int) - (l['refundedQty'] as int? ?? 0) ? () => setState(() => _qty[l['id'] as String] = (_qty[l['id']] ?? 0) + 1) : null,
+                      icon: const Icon(Icons.add_circle_outline)),
+                ],
               ]),
             ),
           if (_qty.values.every((v) => v == 0)) AmountField(controller: _amount, label: tr(context, 'Amount', 'المبلغ')),
@@ -244,6 +252,7 @@ class _RefundDialogState extends State<RefundDialog> {
             segments: [
               ButtonSegment(value: 'SWNTQ', label: Text(tr(context, 'To SWNTQ wallet', 'لمحفظة سونتك'))),
               ButtonSegment(value: 'CASH', label: Text(tr(context, 'Cash from drawer', 'كاش من الدرج'))),
+              ButtonSegment(value: 'CREDIT', label: Text(tr(context, 'Store credit (exchange)', 'رصيد للاستبدال'))),
             ],
             selected: {_method},
             onSelectionChanged: (v) => setState(() => _method = v.first),
@@ -272,8 +281,23 @@ class _RefundDialogState extends State<RefundDialog> {
             };
             final r = await withApproval(context, widget.pos, (a) => widget.pos.api.post('/v1/pos/orders/${widget.order['id']}/refunds', {...body, 'approval': ?a}));
             if (r != null && context.mounted) {
-              toast(context, tr(context, 'Refunded', 'تم الاسترداد'));
-              Navigator.pop(context, true);
+              final code = ((r as Map)['refunds'] as List?)?.cast<Map>().where((x) => x['id'] == _id).firstOrNull?['creditCode'];
+              if (code != null) {
+                await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+                  icon: const Icon(Icons.card_giftcard, size: 40),
+                  title: Text(tr(ctx, 'Store credit', 'رصيد المحل')),
+                  content: Column(mainAxisSize: MainAxisSize.min, children: [
+                    SelectableText('$code', style: Theme.of(ctx).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800, letterSpacing: 2)),
+                    const SizedBox(height: 8),
+                    Text(tr(ctx, 'Give this code to the customer. Choose "Store credit" when they pay for the exchange.',
+                        'اعطِ الكود للعميل، واختر "رصيد المحل" عند دفع الاستبدال.'), textAlign: TextAlign.center),
+                  ]),
+                  actions: [FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(120, 44)), onPressed: () => Navigator.pop(ctx), child: Text(tr(ctx, 'OK', 'تمام')))],
+                ));
+              } else {
+                toast(context, tr(context, 'Refunded', 'تم الاسترداد'));
+              }
+              if (context.mounted) Navigator.pop(context, true);
             }
           },
           child: Text(tr(context, 'Refund', 'استرداد')),

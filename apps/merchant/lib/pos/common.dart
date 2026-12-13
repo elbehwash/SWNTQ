@@ -189,3 +189,43 @@ Widget compactButtons(BuildContext context, Widget child) => Theme(
       ),
       child: child,
     );
+
+/// "Counter" for shops without tables, "Takeaway" for restaurants.
+String serviceName(BuildContext c, PosClient pos, String service) => service == 'DINE_IN'
+    ? tr(c, 'Dine in', 'صالة')
+    : pos.useTables ? tr(c, 'Takeaway', 'تيك أواي') : tr(c, 'Counter', 'كاونتر');
+
+/// The prep screen: a bar for cafés, a kitchen otherwise.
+String prepName(BuildContext c, PosClient pos) => pos.businessType == 'CAFE' ? tr(c, 'Bar', 'البار') : tr(c, 'Kitchen', 'المطبخ');
+
+String businessTypeName(BuildContext c, String t) => switch (t) {
+      'RESTAURANT' => tr(c, 'Restaurant', 'مطعم'),
+      'CAFE' => tr(c, 'Café', 'كافيه'),
+      'GROCERY' => tr(c, 'Grocery', 'بقالة / سوبر ماركت'),
+      'PHARMACY' => tr(c, 'Pharmacy', 'صيدلية'),
+      'RETAIL' => tr(c, 'Retail shop', 'محل تجزئة'),
+      'SERVICES' => tr(c, 'Services (salon, clinic…)', 'خدمات (صالون، عيادة…)'),
+      _ => tr(c, 'Other', 'أخرى'),
+    };
+
+IconData businessTypeIcon(String t) => switch (t) {
+      'RESTAURANT' => Icons.restaurant,
+      'CAFE' => Icons.local_cafe_outlined,
+      'GROCERY' => Icons.local_grocery_store_outlined,
+      'PHARMACY' => Icons.local_pharmacy_outlined,
+      'RETAIL' => Icons.checkroom_outlined,
+      'SERVICES' => Icons.content_cut,
+      _ => Icons.storefront_outlined,
+    };
+
+String appointmentStatusName(BuildContext c, String s) => switch (s) {
+      'BOOKED' => tr(c, 'Booked', 'محجوز'),
+      'ARRIVED' => tr(c, 'Arrived', 'وصل'),
+      'DONE' => tr(c, 'Done', 'تم'),
+      'CANCELLED' => tr(c, 'Cancelled', 'ملغي'),
+      'NO_SHOW' => tr(c, 'No-show', 'لم يحضر'),
+      _ => s,
+    };
+
+/// Stock in its unit: "1.250 kg" or "12".
+String stockText(int qty, String unit) => qtyLabel(qty, unit);

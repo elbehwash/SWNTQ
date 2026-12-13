@@ -39,7 +39,12 @@ class Receipt extends StatelessWidget {
         if (order['staffName'] != null) row('Served by', '${order['staffName']}'),
         const Divider(color: Colors.black26),
         for (final l in lines) ...[
-          row('${l['qty']} x ${l['name']}', m(l['total'] as int)),
+          if (l['unit'] == 'KG') ...[
+            row('${l['name']}', m(l['total'] as int)),
+            Text('   ${qtyLabel(l['qty'] as int, 'KG')} @ ${m(l['unitPrice'] as int)}/kg', style: mono.copyWith(color: Colors.black54)),
+          ] else
+            row('${l['qty']} x ${l['name']}', m(l['total'] as int)),
+          if (l['rxRef'] != null) Text('   Rx: ${l['rxRef']}', style: mono.copyWith(color: Colors.black54)),
           for (final o in (l['options'] as List? ?? []).cast<Map>())
             if (o['variant'] != true) Text('   + ${o['name']}', style: mono.copyWith(color: Colors.black54)),
         ],
@@ -52,10 +57,13 @@ class Receipt extends StatelessWidget {
         row('TOTAL EGP', m(order['total'] as int? ?? 0), bold.copyWith(fontSize: 15)),
         const SizedBox(height: 4),
         for (final p in payments) ...[
-          row(p['method'] == 'CASH' ? 'Cash' : 'SWNTQ', m(p['tendered'] as int? ?? p['amount'] as int)),
+          row(switch (p['method']) { 'CASH' => 'Cash', 'CREDIT' => 'Store credit', _ => 'SWNTQ' }, m(p['tendered'] as int? ?? p['amount'] as int)),
           if ((p['change'] as int? ?? 0) > 0) row('Change', m(p['change'] as int)),
         ],
-        for (final r in refunds) row('Refund CN#${r['creditNoteNo']} (${r['method'] == 'CASH' ? 'cash' : 'SWNTQ'})', '-${m(r['amount'] as int)}'),
+        for (final r in refunds) ...[
+          row('Refund CN#${r['creditNoteNo']} (${switch (r['method']) { 'CASH' => 'cash', 'CREDIT' => 'store credit', _ => 'SWNTQ' }})', '-${m(r['amount'] as int)}'),
+          if (r['creditCode'] != null) row('  Store credit code', '${r['creditCode']}', bold),
+        ],
         const SizedBox(height: 8),
         Text(settings['receiptFooter'] as String? ?? 'Thank you · شكرًا لزيارتكم', textAlign: TextAlign.center, style: mono),
         Text('Paid with SWNTQ · سونتك', textAlign: TextAlign.center, style: mono.copyWith(color: PosColors.brand)),

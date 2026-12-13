@@ -72,30 +72,7 @@ class _FloorScreenState extends State<FloorScreen> {
   Widget build(BuildContext context) {
     final floors = _floors;
     if (floors == null) return const Center(child: CircularProgressIndicator());
-    final hasMenu = (widget.pos.menu?.products.isNotEmpty ?? false);
-    if (!hasMenu) {
-      return EmptyState(
-        icon: Icons.restaurant_menu,
-        text: tr(context, 'Your menu is empty. Add products in Back office, or start from a sample restaurant menu.',
-            'القائمة فارغة. أضف منتجات من الإدارة، أو ابدأ بقائمة مطعم تجريبية.'),
-        action: widget.pos.atLeast('MANAGER')
-            ? FilledButton.icon(
-                style: FilledButton.styleFrom(minimumSize: const Size(220, 48)),
-                icon: const Icon(Icons.auto_awesome),
-                label: Text(tr(context, 'Load the sample menu and tables', 'حمّل القائمة والطاولات التجريبية')),
-                onPressed: () async {
-                  try {
-                    await widget.pos.api.post('/v1/pos/menu/sample', {});
-                    await widget.pos.refreshMenu();
-                    await _load();
-                  } catch (e) {
-                    if (context.mounted) showError(context, e);
-                  }
-                },
-              )
-            : null,
-      );
-    }
+    if (!(widget.pos.menu?.products.isNotEmpty ?? false)) return SamplePrompt(pos: widget.pos, onLoaded: _load);
     final current = floors.isEmpty ? null : floors[_floor.clamp(0, floors.length - 1)];
     return Column(children: [
       Padding(
@@ -229,5 +206,115 @@ class TableTile extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// An empty catalog: offers the sample for the shop's business type (menu and tables, groceries, medicines, clothes or services).
+class SamplePrompt extends StatelessWidget {
+  const SamplePrompt({super.key, required this.pos, required this.onLoaded});
+  final PosClient pos;
+  final VoidCallback onLoaded;
+  @override
+  Widget build(BuildContext context) {
+    final type = pos.businessType;
+    final what = switch (type) {
+      'RESTAURANT' => tr(context, 'a sample restaurant menu and tables', 'منيو وطاولات مطعم تجريبية'),
+      'CAFE' => tr(context, 'a sample café menu', 'منيو كافيه تجريبي'),
+      'GROCERY' => tr(context, 'sample groceries with barcodes and items sold by weight', 'بقالة تجريبية بباركود وأصناف بالوزن'),
+      'PHARMACY' => tr(context, 'sample medicines with batches and expiry dates', 'أدوية تجريبية بتشغيلات وتواريخ صلاحية'),
+      'RETAIL' => tr(context, 'sample clothes in sizes and colours', 'ملابس تجريبية بمقاسات وألوان'),
+      'SERVICES' => tr(context, 'sample services and staff who take bookings', 'خدمات تجريبية وموظفين للحجز'),
+      _ => tr(context, 'a few sample products', 'منتجات تجريبية'),
+    };
+    return EmptyState(
+      icon: businessTypeIcon(type),
+      text: tr(context, 'Your catalog is empty. Add products in Back office, or start from $what.', 'لا توجد منتجات بعد. أضفها من الإدارة، أو ابدأ بـ$what.'),
+      action: pos.atLeast('MANAGER')
+          ? FilledButton.icon(
+              style: FilledButton.styleFrom(minimumSize: const Size(220, 48)),
+              icon: const Icon(Icons.auto_awesome),
+              label: Text(tr(context, 'Load the sample', 'حمّل البيانات التجريبية')),
+              onPressed: () async {
+                try {
+                  await pos.api.post('/v1/pos/menu/sample', {});
+                  await pos.refreshMenu();
+                  onLoaded();
+                } catch (e) {
+                  if (context.mounted) showError(context, e);
+                }
+              },
+            )
+          : null,
+    );
+  }
+}
+
+/// The register for shops without tables (café, grocery, pharmacy, retail, services): the sale is always on screen.
+/// Paying, holding or cancelling starts the next sale; held sales wait in the strip at the top.
+class CounterScreen extends StatefulWidget {
+  const CounterScreen({super.key, required this.pos, required this.events});
+  final PosClient pos;
+  final EventStream events;
+  @override
+  State<CounterScreen> createState() => _CounterScreenState();
+}
+
+class _CounterScreenState extends State<CounterScreen> {
+  OrderDraft _draft = OrderDraft(id: newId(), service: 'TAKEAWAY');
+  List<Map<String, dynamic>> _held = [];
+  StreamSubscription<ServerEvent>? _sub;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadHeld();
+    _sub = widget.events.events.where((e) => e.name == 'tables' || e.name == 'kitchen').listen((_) => _loadHeld());
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadHeld() async {
+    try {
+      final list = (await widget.pos.api.get('/v1/pos/orders?status=DRAFT,OPEN&limit=50') as List).cast<Map<String, dynamic>>();
+      if (mounted) setState(() => _held = list.where((o) => o['channel'] == 'POS' && o['tableId'] == null && (o['lines'] as List).isNotEmpty).toList());
+    } catch (_) {}
+  }
+
+  void _next() {
+    setState(() => _draft = OrderDraft(id: newId(), service: 'TAKEAWAY'));
+    _loadHeld();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!(widget.pos.menu?.products.isNotEmpty ?? false)) return SamplePrompt(pos: widget.pos, onLoaded: () => setState(() {}));
+    final others = _held.where((o) => o['id'] != _draft.id).toList();
+    return Column(children: [
+      if (others.isNotEmpty)
+        Material(
+          color: Theme.of(context).colorScheme.surfaceContainer,
+          child: SizedBox(
+            height: 48,
+            child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6), children: [
+              Center(child: Text(tr(context, 'On hold:', 'في الانتظار:'))),
+              const SizedBox(width: 8),
+              for (final o in others)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: ActionChip(
+                    avatar: const Icon(Icons.pause_circle_outline, size: 18),
+                    label: Text('#${o['number']}${o['customerName'] != null ? ' ${o['customerName']}' : ''} · ${egp(context, o['total'] as int)}'),
+                    onPressed: () => setState(() => _draft = OrderDraft.fromJson(o)),
+                  ),
+                ),
+            ]),
+          ),
+        ),
+      Expanded(child: OrderScreen(key: ValueKey(_draft.id), pos: widget.pos, draft: _draft, events: widget.events, onFinished: _next)),
+    ]);
   }
 }

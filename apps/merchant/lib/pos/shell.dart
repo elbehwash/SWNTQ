@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:swntq_core/swntq_core.dart';
 
 import '../home.dart';
+import 'appointments.dart';
 import 'backoffice/backoffice.dart';
 import 'common.dart';
 import 'floor.dart';
@@ -25,7 +26,7 @@ class PosShell extends StatefulWidget {
   State<PosShell> createState() => _PosShellState();
 }
 
-enum Section { floor, orders, kitchen, cash, wallet, office }
+enum Section { floor, calendar, orders, kitchen, cash, wallet, office }
 
 class _PosShellState extends State<PosShell> {
   late final PosClient pos = PosClient(widget.api, AppConfig.demo ? Demo.secrets('merchant-pos') : SecureSecretStore());
@@ -41,6 +42,7 @@ class _PosShellState extends State<PosShell> {
     super.initState();
     _section = switch (widget.initialSection ?? Uri.base.queryParameters['view']) {
       'kitchen' => Section.kitchen,
+      'calendar' => Section.calendar,
       'office' => Section.office,
       'orders' => Section.orders,
       _ => Section.floor,
@@ -134,9 +136,10 @@ class _PosShellState extends State<PosShell> {
   }
 
   List<(Section, IconData, String)> _sections(BuildContext c) => [
-        (Section.floor, Icons.table_restaurant_outlined, tr(c, 'Register', 'الكاشير')),
+        (Section.floor, pos.useTables ? Icons.table_restaurant_outlined : Icons.point_of_sale, tr(c, 'Register', 'الكاشير')),
+        if (pos.useAppointments) (Section.calendar, Icons.calendar_month_outlined, tr(c, 'Calendar', 'المواعيد')),
         (Section.orders, Icons.receipt_long_outlined, tr(c, 'Orders', 'الطلبات')),
-        (Section.kitchen, Icons.soup_kitchen_outlined, tr(c, 'Kitchen', 'المطبخ')),
+        if (pos.useKitchen) (Section.kitchen, pos.businessType == 'CAFE' ? Icons.local_cafe_outlined : Icons.soup_kitchen_outlined, prepName(c, pos)),
         if (pos.atLeast('CASHIER')) (Section.cash, Icons.point_of_sale_outlined, tr(c, 'Cash drawer', 'الدرج')),
         if (pos.atLeast('MANAGER')) (Section.wallet, Icons.account_balance_wallet_outlined, tr(c, 'Wallet', 'المحفظة')),
         if (pos.atLeast('MANAGER')) (Section.office, Icons.dashboard_customize_outlined, tr(c, 'Back office', 'الإدارة')),
@@ -152,9 +155,11 @@ class _PosShellState extends State<PosShell> {
     if (!_ready) return const Scaffold(body: Center(child: CircularProgressIndicator()));
     final sections = _sections(context);
     if (!sections.any((s) => s.$1 == _section)) _section = Section.floor;
+    // Settings may turn tables, the kitchen screen or the calendar on and off.
     final index = sections.indexWhere((s) => s.$1 == _section);
     final body = switch (_section) {
-      Section.floor => FloorScreen(pos: pos, events: events),
+      Section.floor => pos.useTables ? FloorScreen(pos: pos, events: events) : CounterScreen(pos: pos, events: events),
+      Section.calendar => AppointmentsScreen(pos: pos, events: events),
       Section.orders => OrdersScreen(pos: pos, events: events, onChanged: _countOnline),
       Section.kitchen => KitchenScreen(pos: pos, events: events),
       Section.cash => SessionScreen(pos: pos),

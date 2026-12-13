@@ -209,7 +209,7 @@ class DraftLine {
 /// The device's copy of an order: edited locally, priced locally, saved to the server (or queued when offline).
 class OrderDraft {
   OrderDraft({required this.id, this.service = 'DINE_IN', this.tableId, this.tableName, this.guests, this.note, this.discountBps = 0,
-      List<DraftLine>? lines, this.server}) : lines = lines ?? [];
+      List<DraftLine>? lines, this.server, this.customerName}) : lines = lines ?? [];
   final String id;
   String service;
   String? tableId;
@@ -217,6 +217,8 @@ class OrderDraft {
   int? guests;
   String? note;
   int discountBps;
+  /// The customer's name (counter sales, appointments).
+  String? customerName;
   final List<DraftLine> lines;
   /// The last copy the server returned (status, payments, receipt number); null while only local.
   Map<String, dynamic>? server;
@@ -232,6 +234,7 @@ class OrderDraft {
         'service': service, if (tableId != null) 'tableId': tableId, if (guests != null) 'guests': guests,
         if (note != null && note!.isNotEmpty) 'note': note, 'discountBps': discountBps,
         'lines': [for (final l in live) l.toInput()],
+        'customerName': ?customerName,
         'approval': ?approval,
       };
 
@@ -239,5 +242,6 @@ class OrderDraft {
         id: j['id'] as String, service: j['service'] as String, tableId: j['tableId'] as String?, tableName: j['tableName'] as String?,
         guests: j['guests'] as int?, note: j['note'] as String?, discountBps: j['discountBps'] as int? ?? 0,
         lines: [for (final l in (j['lines'] as List? ?? [])) DraftLine.fromJson((l as Map).cast())], server: j,
+        customerName: j['customerName'] as String?,
       );
 }
