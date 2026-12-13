@@ -1,5 +1,6 @@
 spring:
   application.name: swntq
+  lifecycle.timeout-per-shutdown-phase: ${SHUTDOWN_GRACE:25s}
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/swntq}
     username: ${DB_USER:postgres}
@@ -12,12 +13,20 @@ spring:
 
 server:
   shutdown: graceful
+  # Behind the gateway: trust X-Forwarded-* only from it (the network policy allows nothing else in).
+  forward-headers-strategy: framework
 
 management:
+  # Separate port: never exposed through the gateway, only to the kubelet and Prometheus.
+  server.port: ${MANAGEMENT_PORT:8081}
   endpoints.web.exposure.include: health,info,prometheus
   endpoint.health.probes.enabled: true
+  endpoint.health.probes.add-additional-paths: false
+  metrics.tags.application: swntq-backend
 
 swntq:
+  jobs:
+    enabled: ${JOBS_ENABLED:true}
   security:
     jwt-secret: ${JWT_SECRET}
     otp-dev-echo: ${OTP_DEV_ECHO:false}

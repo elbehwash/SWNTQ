@@ -1,0 +1,62 @@
+{{- if eq .Values.postgres.mode "cnpg" }}
+{{- $pg := .Values.postgres }}
+# CloudNativePG: one primary, synchronous standbys on other racks, automatic failover.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ include "swntq.pgCluster" . }}
+  labels: {{- include "swntq.labels" . | nindent 4 }}
+spec:
+  instances: {{ $pg.instances }}
+  imageName: {{ $pg.imageName }}
+  postgresUID: {{ $pg.uid }}
+  postgresGID: {{ $pg.uid }}
+  primaryUpdateStrategy: unsupervised
+  enableSuperuserAccess: false
+  bootstrap:
+    initdb: { database: swntq, owner: swntq, dataChecksums: true }
+  postgresql:
+    parameters: {{- toYaml $pg.parameters | nindent 6 }}
+    {{- if and $pg.synchronous.enabled (gt (int $pg.instances) 1) }}
+    synchronous:
+      method: any
+      number: {{ $pg.synchronous.number }}
+      dataDurability: required
+    {{- end }}
+  storage:
+    size: {{ $pg.storage.size }}
+    {{- with $pg.storage.storageClass }}
+    storageClass: {{ . }}
+    {{- end }}
+  walStorage:
+    size: {{ $pg.walStorage.size }}
+    {{- with $pg.walStorage.storageClass }}
+    storageClass: {{ . }}
+    {{- end }}
+  resources: {{- toYaml $pg.resources | nindent 4 }}
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: {{ .Values.global.topologyKey }}
+    podAntiAffinityType: preferred
+  inheritedMetadata:
+    labels:
+      swntq.com/database: "true"
+{{- if $pg.pooler.enabled }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: {{ include "swntq.pgCluster" . }}-pooler-rw
+  labels: {{- include "swntq.labels" . | nindent 4 }}
+spec:
+  cluster: { name: {{ include "swntq.pgCluster" . }} }
+  instances: {{ $pg.pooler.instances }}
+  type: rw
+  pgbouncer:
+    poolMode: transaction
+    parameters:
+      default_pool_size: {{ $pg.pooler.defaultPoolSize | quote }}
+      max_client_conn: {{ $pg.pooler.maxClientConn | quote }}
+      max_prepared_statements: "200"
+{{- end }}
+{{- end }}

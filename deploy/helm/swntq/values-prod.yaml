@@ -1,0 +1,22 @@
+# Production on SWNTQ's own servers. Images by digest only (set by the release pipeline).
+global:
+  environment: prod
+  imageRegistry: registry.swntq.internal
+backend:
+  egyptPost:
+    mode: live
+    baseUrl: ""                # filled in when Egypt Post provides the private-link endpoint
+    cidrs: []                  # Egypt Post endpoint addresses
+postgres:
+  storage:
+    storageClass: nvme-local
+  walStorage:
+    storageClass: nvme-local
+redis:
+  mode: external
+  external:
+    host: valkey-ha.data.svc   # Valkey with Sentinel, 3 nodes, run by the platform team
+kafka:
+  mode: external
+  external:
+    bootstrap: swntq-kafka-bootstrap.kafka.svc:9093   # Strimzi, 3 brokers, TLS

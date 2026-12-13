@@ -1,0 +1,148 @@
+# Defaults are production-shaped. values-dev.yaml, values-staging.yaml and values-prod.yaml change sizes and switches.
+
+global:
+  environment: prod            # dev | staging | prod (shown on every pod and metric)
+  imageRegistry: ""            # e.g. registry.swntq.internal ; empty = use image.repository as written
+  imagePullSecrets: []
+  # Label that spreads replicas across failure domains. On premises we label each node with its rack.
+  topologyKey: topology.kubernetes.io/zone
+
+image:
+  repository: swntq/backend
+  tag: ""                      # defaults to .Chart.AppVersion; CI sets the immutable digest instead
+  digest: ""                   # sha256:... ; when set it wins over tag (prod always deploys by digest)
+  pullPolicy: IfNotPresent
+
+# Settings shared by the API and the worker (both run the same backend image).
+backend:
+  egyptPost:
+    mode: live                 # mock | live
+    baseUrl: ""                # Egypt Post endpoint over the private link
+    # CIDRs of Egypt Post's endpoints; egress to anything else is blocked by network policy.
+    cidrs: []
+  dbPoolSize: 20
+  extraEnv: []
+  # Secret with JWT_SECRET, DATA_KEY, LOOKUP_PEPPER, EGYPT_POST_HMAC_SECRET.
+  # In staging and prod it is written by External Secrets from Vault (step 4); the chart never holds real secrets.
+  existingSecret: swntq-backend
+  # dev only: let the chart create the secret above with throwaway values.
+  createDevSecret: false
+
+api:
+  replicas: 3
+  resources:
+    requests: { cpu: "1", memory: 1Gi }
+    limits: { memory: 1536Mi }
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 40
+    targetCPUUtilizationPercentage: 60
+  pdb:
+    minAvailable: 2
+  terminationGracePeriodSeconds: 40
+
+worker:
+  enabled: true
+  # Exactly one: it runs settlement and treasury jobs. Kubernetes restarts it on another node if its node fails.
+  replicas: 1
+  resources:
+    requests: { cpu: 500m, memory: 768Mi }
+    limits: { memory: 1Gi }
+
+web:
+  enabled: true
+  image:
+    repository: swntq/backoffice-web
+    tag: ""
+    digest: ""
+  replicas: 2
+  resources:
+    requests: { cpu: 50m, memory: 32Mi }
+    limits: { memory: 64Mi }
+
+# Public entry point (Gateway API). The gateway itself (Envoy Gateway) is installed once per cluster.
+gateway:
+  create: true                 # create a Gateway for this release; false = attach routes to an existing one
+  className: envoy
+  name: swntq
+  hostnames:
+    api: api.swntq.example
+    web: office.swntq.example
+  tls:
+    enabled: true
+    secretName: swntq-tls      # from cert-manager or the bank's PKI
+  # Per-client rate limit at the edge (requests per second per IP). Finer limits per user/device are in the backend.
+  rateLimit:
+    enabled: true
+    requestsPerSecondPerIP: 50
+
+postgres:
+  # mode: cnpg    = this chart creates a CloudNativePG cluster (the operator must be installed)
+  # mode: external = use an existing database (set external.host)
+  mode: cnpg
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:17
+  # The CloudNativePG images run Postgres as uid 26; the official postgres image (used locally) as 999.
+  uid: 26
+  storage:
+    size: 200Gi
+    storageClass: ""           # on premises: a local NVMe class (e.g. topolvm or local-path on dedicated disks)
+  walStorage:
+    size: 50Gi
+    storageClass: ""
+  # Zero data loss: a payment commits only after one other server has it.
+  synchronous:
+    enabled: true
+    number: 1
+  resources:
+    requests: { cpu: "4", memory: 16Gi }
+    limits: { memory: 16Gi }
+  parameters:
+    max_connections: "400"
+    shared_buffers: 4GB
+    effective_cache_size: 12GB
+    wal_compression: "on"
+    log_min_duration_statement: "500ms"
+  pooler:
+    enabled: true              # PgBouncer in front of the primary (transaction pooling)
+    instances: 3
+    defaultPoolSize: "50"
+    maxClientConn: "2000"
+  readReplicasService: true    # -ro service for reports and history (wired in step 2)
+  external:
+    host: ""
+    port: 5432
+    database: swntq
+
+redis:
+  # embedded = single Valkey pod (dev and staging); external = HA Valkey/Redis run outside this chart
+  mode: external
+  image: valkey/valkey:8.1
+  external:
+    host: ""
+    port: 6379
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 256Mi }
+
+kafka:
+  # embedded = Apache Kafka in KRaft mode run by this chart (dev and staging); external = Strimzi or another cluster
+  mode: external
+  image: apache/kafka:4.1.1
+  replicas: 1
+  storage:
+    size: 20Gi
+    storageClass: ""
+  external:
+    bootstrap: ""
+  resources:
+    requests: { cpu: 250m, memory: 1Gi }
+    limits: { memory: 1536Mi }
+
+networkPolicy:
+  enabled: true
+  # Namespaces allowed to scrape metrics on the management port.
+  monitoringNamespace: monitoring
+  # Namespace where the Envoy Gateway proxies run.
+  gatewayNamespace: envoy-gateway-system

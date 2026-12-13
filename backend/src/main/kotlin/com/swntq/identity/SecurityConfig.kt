@@ -54,7 +54,10 @@ class SecurityConfig(private val props: SecurityProperties) {
             .csrf { it.disable() } // stateless API with bearer tokens, no cookies
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
             .authorizeHttpRequests {
-                it.requestMatchers("/v1/auth/otp/**", "/v1/auth/refresh", "/actuator/health").permitAll()
+                it.requestMatchers("/v1/auth/otp/**", "/v1/auth/refresh").permitAll()
+                // Health and metrics are served on the separate management port, which only the kubelet
+                // and the monitoring namespace can reach (network policy); the public gateway never routes to it.
+                it.requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/prometheus").permitAll()
                 // Egypt Post's calls are authenticated by HMAC signature (and mutual TLS at the gateway), not by user tokens.
                 it.requestMatchers("/partner/egypt-post/**").permitAll()
                 it.requestMatchers("/v1/admin/**").hasRole("ADMIN")
