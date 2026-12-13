@@ -84,6 +84,8 @@ gateway:
   rateLimit:
     enabled: true
     requestsPerSecondPerIP: 50
+  # true when a TCP load balancer in front (HAProxy) sends the PROXY protocol, so the real client IP is known.
+  proxyProtocol: false
 
 postgres:
   # mode: cnpg    = this chart creates a CloudNativePG cluster (the operator must be installed)
@@ -99,6 +101,9 @@ postgres:
   walStorage:
     size: 50Gi
     storageClass: ""
+  # Pin Postgres to the database workers (labelled and tainted in the install guide). Empty = any node.
+  nodeSelector: {}
+  tolerations: []
   # Zero data loss: a payment commits only after one other server has it.
   synchronous:
     enabled: true
@@ -193,6 +198,7 @@ kafka:
     storageClass: ""
   external:
     bootstrap: ""
+    namespace: kafka           # where the external cluster runs (for the network policy)
   resources:
     requests: { cpu: 250m, memory: 1Gi }
     limits: { memory: 1536Mi }

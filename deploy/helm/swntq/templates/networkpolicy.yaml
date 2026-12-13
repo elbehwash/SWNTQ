@@ -59,9 +59,14 @@ spec:
       ports: [ { protocol: TCP, port: 443 } ]
     {{- end }}
     {{- if ne .Values.redis.mode "embedded" }}
-    # external Valkey/Redis and Kafka live in other namespaces of the same cluster
+    # external Valkey/Redis in another namespace of the same cluster
     - to: [ { namespaceSelector: {} } ]
-      ports: [ { protocol: TCP, port: 6379 }, { protocol: TCP, port: 26379 }, { protocol: TCP, port: 9093 } ]
+      ports: [ { protocol: TCP, port: 6379 }, { protocol: TCP, port: 26379 } ]
+    {{- end }}
+    {{- if ne .Values.kafka.mode "embedded" }}
+    # external Kafka (Strimzi) in its own namespace
+    - to: [ { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ .Values.kafka.external.namespace }} } } } ]
+      ports: [ { protocol: TCP, port: 9092 }, { protocol: TCP, port: 9093 } ]
     {{- end }}
 {{- if .Values.web.enabled }}
 ---

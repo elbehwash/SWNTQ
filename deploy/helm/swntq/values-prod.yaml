@@ -3,14 +3,23 @@ global:
   environment: prod
   imageRegistry: registry.swntq.internal
   # Kubernetes nodes are Proxmox VMs. Each VM is labelled with the Proxmox host it runs on, so two replicas never
-  # share a physical host (the rack is labelled too: topology.kubernetes.io/zone).
+  # share a physical host (labels set in the install guide: swntq.com/proxmox-host, swntq.com/rack, and
+  # topology.kubernetes.io/zone = Proxmox host, which the Proxmox CSI driver needs).
   topologyKey: swntq.com/proxmox-host
 backend:
   egyptPost:
     mode: live
     baseUrl: ""                # filled in when Egypt Post provides the private-link endpoint
     cidrs: []                  # Egypt Post endpoint addresses
+gateway:
+  proxyProtocol: true          # HAProxy in front sends the PROXY protocol
+  hostnames:
+    api: api.swntq.example     # set to your domain
+    web: office.swntq.example
 postgres:
+  nodeSelector: { swntq.com/role: database }
+  tolerations:
+    - { key: swntq.com/database, operator: Equal, value: "true", effect: NoSchedule }
   storage:
     storageClass: nvme-local
   walStorage:
@@ -24,10 +33,13 @@ postgres:
     networkPeers:
       - ipBlock: { cidr: 10.20.30.0/24 }   # storage VLAN: set to the real range in step 7
 redis:
-  mode: external
-  external:
-    host: valkey-ha.data.svc   # Valkey with Sentinel, 3 nodes, run by the platform team
+  # Pilot: one Valkey pod. It only holds rate-limit counters, and the backend falls back to per-pod counting if it
+  # is down. Move to a replicated Valkey (mode: external) before public launch.
+  mode: embedded
 kafka:
   mode: external
   external:
-    bootstrap: swntq-kafka-bootstrap.kafka.svc:9093   # Strimzi, 3 brokers, TLS
+    # Strimzi, 3 brokers (deploy/platform/kafka.yaml). Plain listener inside the cluster, limited by network policy;
+    # encrypted once the service mesh (security step) is in.
+    bootstrap: swntq-kafka-bootstrap.kafka.svc:9092
+    namespace: kafka

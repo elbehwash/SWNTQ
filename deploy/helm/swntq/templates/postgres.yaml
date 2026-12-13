@@ -87,7 +87,13 @@ spec:
   affinity:
     enablePodAntiAffinity: true
     topologyKey: {{ .Values.global.topologyKey }}
-    podAntiAffinityType: preferred
+    podAntiAffinityType: {{ if eq .Values.global.environment "prod" }}required{{ else }}preferred{{ end }}
+    {{- with $pg.nodeSelector }}
+    nodeSelector: {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with $pg.tolerations }}
+    tolerations: {{- toYaml . | nindent 6 }}
+    {{- end }}
   inheritedMetadata:
     labels:
       swntq.com/database: "true"

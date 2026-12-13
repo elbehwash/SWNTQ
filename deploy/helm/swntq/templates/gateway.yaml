@@ -88,6 +88,9 @@ spec:
   {{- if $gw.tls.enabled }}
   tls: { minVersion: "1.3" }
   {{- end }}
+  {{- if $gw.proxyProtocol }}
+  proxyProtocol: { optional: false }
+  {{- end }}
   headers: { withUnderscoresAction: RejectRequest }
   connection: { bufferLimit: 64Ki }
   timeout:
