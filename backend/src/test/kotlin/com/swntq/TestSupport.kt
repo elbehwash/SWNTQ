@@ -32,6 +32,8 @@ class Device(private val baseUrl: String, private val json: ObjectMapper, val ro
     val phone = "+2010" + Random.nextInt(10_000_000, 99_999_999)
     val keys: KeyPair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
     var token: String? = null
+    /** Sent with every request, e.g. X-Staff-Token for a staff member signed in on a shared POS device. */
+    val headers = mutableMapOf<String, String>()
     private val http = HttpClient.newHttpClient()
 
     fun signIn(): Resp {
@@ -69,6 +71,7 @@ class Device(private val baseUrl: String, private val json: ObjectMapper, val ro
 
     private fun send(b: HttpRequest.Builder, body: String?, method: String = "POST"): Resp {
         token?.let { b.header("Authorization", "Bearer $it") }
+        headers.forEach { (k, v) -> b.header(k, v) }
         if (body != null) b.header("Content-Type", "application/json").method(method, HttpRequest.BodyPublishers.ofString(body))
         val r = http.send(b.build(), HttpResponse.BodyHandlers.ofString())
         val text = r.body().ifBlank { "{}" }

@@ -3,6 +3,8 @@ package com.swntq.notifications
 import com.swntq.identity.caller
 import com.swntq.merchant.MerchantService
 import com.swntq.payments.PaymentCompleted
+import com.swntq.pos.PosNotice
+import org.springframework.transaction.event.TransactionalEventListener
 import org.slf4j.LoggerFactory
 import org.springframework.context.event.EventListener
 import org.springframework.security.core.annotation.AuthenticationPrincipal
@@ -39,6 +41,15 @@ class MerchantEventHub {
     fun onPayment(e: PaymentCompleted) {
         emitters[e.merchantId]?.forEach { em ->
             try { em.send(SseEmitter.event().name("payment").id(e.paymentId.toString()).data(e)) }
+            catch (ex: Exception) { log.debug("Dropping closed merchant stream", ex); em.complete() }
+        }
+    }
+
+    /** Point-of-sale events (new online orders, kitchen and table changes), sent once the change is committed. */
+    @TransactionalEventListener(fallbackExecution = true)
+    fun onPos(e: PosNotice) {
+        emitters[e.merchantId]?.forEach { em ->
+            try { em.send(SseEmitter.event().name(e.name).data(e.data)) }
             catch (ex: Exception) { log.debug("Dropping closed merchant stream", ex); em.complete() }
         }
     }

@@ -108,10 +108,16 @@ class SettlementService(
                WHERE settled_on IS NULL AND status = 'COMPLETED' AND business_date <= ? GROUP BY merchant_id""",
         ).args(Date.valueOf(b)).query { rs, _ -> listOf(rs.getObject(1, UUID::class.java), rs.getInt(2), rs.getLong(3), rs.getLong(4)) }.list()
 
+        // Wallet refunds taken from the pending balance reduce what this settlement moves (see RefundService).
+        val refundsPending = jdbc.sql(
+            """SELECT r.merchant_id, SUM(r.amount - r.fee_returned) FROM payment_refund r JOIN payment p ON p.id = r.payment_id
+               WHERE r.settled_on IS NULL AND r.from_account = 'MERCHANT_PENDING' AND p.business_date <= ? GROUP BY r.merchant_id""",
+        ).args(Date.valueOf(b)).query { rs, _ -> rs.getObject(1, UUID::class.java) to rs.getLong(2) }.list().toMap()
+
         var payments = 0; var gross = 0L; var fees = 0L
         for (row in perMerchant) {
             val merchantId = row[0] as UUID
-            val net = (row[2] as Long) - (row[3] as Long)
+            val net = (row[2] as Long) - (row[3] as Long) - (refundsPending[merchantId] ?: 0L)
             tx.executeWithoutResult {
                 if (net > 0) {
                     ledger.post(
@@ -127,6 +133,10 @@ class SettlementService(
                 }
                 jdbc.sql("UPDATE payment SET settled_on = ? WHERE merchant_id = ? AND settled_on IS NULL AND status = 'COMPLETED' AND business_date <= ?")
                     .args(Date.valueOf(b), merchantId, Date.valueOf(b)).update()
+                jdbc.sql(
+                    """UPDATE payment_refund r SET settled_on = ? FROM payment p WHERE p.id = r.payment_id AND r.merchant_id = ?
+                       AND r.settled_on IS NULL AND r.from_account = 'MERCHANT_PENDING' AND p.business_date <= ?""",
+                ).args(Date.valueOf(b), merchantId, Date.valueOf(b)).update()
             }
             payments += row[1] as Int; gross += row[2] as Long; fees += row[3] as Long
         }

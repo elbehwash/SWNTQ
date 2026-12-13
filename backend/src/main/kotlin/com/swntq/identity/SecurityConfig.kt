@@ -58,7 +58,8 @@ class SecurityConfig(private val props: SecurityProperties) {
                 // Egypt Post's calls are authenticated by HMAC signature (and mutual TLS at the gateway), not by user tokens.
                 it.requestMatchers("/partner/egypt-post/**").permitAll()
                 it.requestMatchers("/v1/admin/**").hasRole("ADMIN")
-                it.requestMatchers("/v1/merchant/**").hasRole("MERCHANT")
+                it.requestMatchers("/v1/merchant/**", "/v1/pos/**").hasRole("MERCHANT")
+                it.requestMatchers("/v1/shops/**", "/v1/orders/**").hasRole("CUSTOMER")
                 it.requestMatchers("/v1/wallet/**", "/v1/payments/**", "/v1/qr/**").hasRole("CUSTOMER")
                 it.anyRequest().authenticated()
             }
