@@ -37,12 +37,12 @@ class _MenuAdminState extends State<MenuAdmin> {
           if (cats.isEmpty && all.isEmpty) {
             return EmptyState(
               icon: Icons.restaurant_menu,
-              text: tr(context, 'Your menu is empty. Add a category, or start from a sample restaurant menu you can edit.',
-                  'المنيو فارغ. أضف قسماً، أو ابدأ بمنيو مطعم تجريبي يمكنك تعديله.'),
+              text: tr(context, 'You have no products yet. Add a category, or start from a sample catalog for your type of business that you can edit.',
+                  'لا توجد منتجات بعد. أضف قسماً، أو ابدأ بكتالوج تجريبي لنوع نشاطك يمكنك تعديله.'),
               action: Wrap(spacing: 12, children: [
                 FilledButton.icon(
                   icon: const Icon(Icons.auto_awesome),
-                  label: Text(tr(context, 'Load sample menu', 'تحميل منيو تجريبي')),
+                  label: Text(tr(context, 'Load sample catalog', 'تحميل كتالوج تجريبي')),
                   onPressed: () async {
                     try {
                       await widget.pos.api.post('/v1/pos/menu/sample', {});
@@ -98,8 +98,12 @@ class _MenuAdminState extends State<MenuAdmin> {
                 subtitle: Text([
                   egp(context, p['price'] as int),
                   if ((p['options'] as List).isNotEmpty) (p['options'] as List).length == 1 ? tr(context, '1 option group', 'مجموعة اختيارات') : tr(context, '${(p['options'] as List).length} option groups', '${(p['options'] as List).length} مجموعات اختيارات'),
-                  _stationName(context, p['station'] as String),
-                  if (p['trackStock'] == true) tr(context, 'stock ${p['stockQty']}', 'المخزون ${p['stockQty']}'),
+                  if (widget.pos.useKitchen) _stationName(context, p['station'] as String),
+                  if (p['kind'] == 'SERVICE') tr(context, '${p['durationMinutes']} min', '${p['durationMinutes']} دقيقة'),
+                  if (p['unit'] == 'KG') tr(context, 'per kg', 'للكيلو'),
+                  if (p['needsPrescription'] == true) tr(context, 'Rx', 'روشتة'),
+                  if (p['barcode'] != null) '${p['barcode']}',
+                  if (p['trackStock'] == true) tr(context, 'stock ${stockText(p['stockQty'] as int? ?? 0, p['unit'] as String? ?? 'EACH')}', 'المخزون ${stockText(p['stockQty'] as int? ?? 0, p['unit'] as String? ?? 'EACH')}'),
                   if (p['online'] != true) tr(context, 'not in app', 'غير ظاهر في التطبيق'),
                   if (p['archived'] == true) tr(context, 'archived', 'مؤرشف'),
                 ].join(' · ')),
@@ -181,6 +185,8 @@ class _MenuAdminState extends State<MenuAdmin> {
   }
 }
 
+String _qtyText(int qty, String unit) => unit == 'KG' ? (qty / 1000).toString().replaceFirst(RegExp(r'\.0$'), '') : '$qty';
+
 const _palette = ['#0B6E4F', '#C2410C', '#1D4ED8', '#7C3AED', '#BE185D', '#A16207', '#0F766E', '#475569'];
 
 Color _color(String? hex) {
@@ -211,7 +217,7 @@ class _ProductEditorState extends State<ProductEditor> {
   late final _desc = TextEditingController(text: p?['description'] as String? ?? '');
   late final _price = TextEditingController(text: p == null ? '' : Money.plain(p!['price'] as int));
   late final _sku = TextEditingController(text: p?['sku'] as String? ?? '');
-  late final _stock = TextEditingController(text: '${p?['stockQty'] ?? ''}');
+  late final _stock = TextEditingController(text: p?['stockQty'] == null ? '' : _qtyText(p!['stockQty'] as int, p!['unit'] as String? ?? 'EACH'));
   late String _cat = p?['categoryId'] as String? ?? widget.defaultCategory;
   late String _station = p?['station'] as String? ?? 'KITCHEN';
   late bool _available = p?['available'] as bool? ?? true;
@@ -219,12 +225,55 @@ class _ProductEditorState extends State<ProductEditor> {
   late bool _track = p?['trackStock'] as bool? ?? false;
   late bool _archived = p?['archived'] as bool? ?? false;
   late final List<OptionGroup> _groups = [for (final g in (p?['options'] as List? ?? [])) OptionGroup.fromJson((g as Map).cast())];
+  late final _barcode = TextEditingController(text: p?['barcode'] as String? ?? '');
+  late String _kind = p?['kind'] as String? ?? (widget.pos.businessType == 'SERVICES' ? 'SERVICE' : 'GOOD');
+  late String _unit = p?['unit'] as String? ?? 'EACH';
+  late bool _rx = p?['needsPrescription'] as bool? ?? false;
+  late bool _batches = p?['trackBatches'] as bool? ?? false;
+  late final _reorder = TextEditingController(text: p?['reorderLevel'] == null ? '' : _qtyText(p!['reorderLevel'] as int, p!['unit'] as String? ?? 'EACH'));
+  late final _duration = TextEditingController(text: '${p?['durationMinutes'] ?? 30}');
+  /// Barcode and stock per variant combination, by variant key.
+  late final Map<String, (TextEditingController, TextEditingController)> _variantRows = {
+    for (final v in (p?['variants'] as List? ?? []))
+      '${v['key']}': (TextEditingController(text: v['barcode'] as String? ?? ''), TextEditingController(text: '${v['stock'] ?? ''}')),
+  };
   bool _saving = false;
+
+  bool get _service => _kind == 'SERVICE';
+  bool get _weighed => _unit == 'KG';
+  List<OptionGroup> get _variantGroups => [for (final g in _groups) if (g.isVariant && g.options.isNotEmpty) g];
+
+  /// Every combination of the variant groups' choices: (key, label).
+  List<(String, String)> _combos() {
+    var out = <(String, String)>[('', '')];
+    for (final g in _variantGroups) {
+      out = [
+        for (final c in out)
+          for (final o in g.options) (c.$1.isEmpty ? '${g.id}:${o.id}' : '${c.$1},${g.id}:${o.id}', c.$2.isEmpty ? o.name : '${c.$2} · ${o.name}'),
+      ];
+      if (out.length > 200) return out.take(200).toList();
+    }
+    return out.length == 1 && out.first.$1.isEmpty ? [] : out;
+  }
+
+  (TextEditingController, TextEditingController) _row(String key) =>
+      _variantRows.putIfAbsent(key, () => (TextEditingController(), TextEditingController()));
+
+  /// Stock and reorder level are typed in kg for weighed products and kept in grams.
+  int? _qty(String text) {
+    final v = double.tryParse(text.trim().replaceAll(',', '.'));
+    if (v == null || v < 0) return null;
+    return _weighed ? (v * 1000).round() : v.round();
+  }
 
   Future<void> _save() async {
     final price = parseEgp(_price.text);
     if (_name.text.trim().isEmpty || price == null) {
       toast(context, tr(context, 'Enter a name and a price', 'أدخل الاسم والسعر'));
+      return;
+    }
+    if (_service && (int.tryParse(_duration.text) ?? 0) < 5) {
+      toast(context, tr(context, 'Enter how long the service takes, in minutes', 'أدخل مدة الخدمة بالدقائق'));
       return;
     }
     for (final g in _groups) {
@@ -233,6 +282,18 @@ class _ProductEditorState extends State<ProductEditor> {
         return;
       }
     }
+    final combos = _service ? <(String, String)>[] : _combos();
+    final perVariant = combos.isNotEmpty;
+    final variants = [
+      for (final c in combos)
+        if (_variantRows[c.$1] case final r?)
+          if (_track || r.$1.text.trim().isNotEmpty)
+            {
+              'key': c.$1,
+              if (r.$1.text.trim().isNotEmpty) 'barcode': r.$1.text.trim(),
+              if (_track) 'stock': int.tryParse(r.$2.text.trim()) ?? 0,
+            },
+    ];
     final body = {
       'categoryId': _cat,
       'name': _name.text.trim(),
@@ -243,8 +304,18 @@ class _ProductEditorState extends State<ProductEditor> {
       'station': _station,
       'available': _available,
       'online': _online,
-      'trackStock': _track,
-      'stockQty': _track ? int.tryParse(_stock.text) ?? 0 : null,
+      'barcode': _barcode.text.trim().isEmpty ? null : _barcode.text.trim(),
+      'kind': _kind,
+      'unit': _service ? 'EACH' : _unit,
+      'needsPrescription': _rx,
+      'durationMinutes': _service ? int.tryParse(_duration.text) : null,
+      'trackStock': !_service && _track,
+      'trackBatches': !_service && _track && _batches && combos.isEmpty,
+      'stockQty': !_service && _track
+          ? (perVariant ? variants.fold<int>(0, (a, v) => a + ((v['stock'] as int?) ?? 0)) : _qty(_stock.text) ?? 0)
+          : null,
+      'reorderLevel': !_service && _track ? _qty(_reorder.text) : null,
+      'variants': variants,
       'sort': p?['sort'] ?? 0,
       'archived': _archived,
     };
@@ -285,10 +356,55 @@ class _ProductEditorState extends State<ProductEditor> {
               TextField(controller: _desc, maxLines: 2, decoration: InputDecoration(labelText: tr(context, 'Description (shown in the app)', 'الوصف (يظهر في التطبيق)'))),
               const SizedBox(height: 12),
               Row(children: [
-                Expanded(child: TextField(controller: _price, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: tr(context, 'Price', 'السعر'), prefixText: 'EGP '))),
+                Expanded(
+                  child: TextField(
+                    controller: _price,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(labelText: _weighed && !_service ? tr(context, 'Price per kg', 'السعر للكيلو') : tr(context, 'Price', 'السعر'), prefixText: 'EGP '),
+                  ),
+                ),
                 const SizedBox(width: 12),
                 Expanded(child: TextField(controller: _sku, decoration: InputDecoration(labelText: tr(context, 'Code (optional)', 'الكود (اختياري)')))),
               ]),
+              const SizedBox(height: 12),
+              Row(children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _kind,
+                    decoration: InputDecoration(labelText: tr(context, 'Type', 'النوع')),
+                    items: [
+                      DropdownMenuItem(value: 'GOOD', child: Text(tr(context, 'Product', 'منتج'))),
+                      DropdownMenuItem(value: 'SERVICE', child: Text(tr(context, 'Service', 'خدمة'))),
+                    ],
+                    onChanged: (v) => setState(() => _kind = v!),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _service
+                      ? TextField(controller: _duration, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: tr(context, 'Takes', 'المدة'), suffixText: tr(context, 'min', 'دقيقة')))
+                      : DropdownButtonFormField<String>(
+                          initialValue: _unit,
+                          decoration: InputDecoration(labelText: tr(context, 'Sold by', 'يباع بـ')),
+                          items: [
+                            DropdownMenuItem(value: 'EACH', child: Text(tr(context, 'Piece', 'القطعة'))),
+                            DropdownMenuItem(value: 'KG', child: Text(tr(context, 'Weight (kg)', 'الوزن (كجم)'))),
+                          ],
+                          onChanged: (v) => setState(() => _unit = v!),
+                        ),
+                ),
+              ]),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _barcode,
+                decoration: InputDecoration(
+                  labelText: tr(context, 'Barcode', 'الباركود'),
+                  prefixIcon: const Icon(Icons.qr_code_scanner),
+                  helperText: _weighed && !_service
+                      ? tr(context, 'For scale labels use the first 7 digits, e.g. 2000101.', 'لملصقات الميزان استخدم أول ٧ أرقام، مثل 2000101.')
+                      : null,
+                ),
+              ),
               const SizedBox(height: 12),
               Row(children: [
                 Expanded(
@@ -313,13 +429,47 @@ class _ProductEditorState extends State<ProductEditor> {
           ),
           SwitchListTile(value: _available, onChanged: (v) => setState(() => _available = v), title: Text(tr(context, 'On sale (turn off when sold out)', 'متاح للبيع (أوقفه عند النفاد)'))),
           SwitchListTile(value: _online, onChanged: (v) => setState(() => _online = v), title: Text(tr(context, 'Customers can order it in the SWNTQ app', 'يمكن طلبه من تطبيق سونتك'))),
-          SwitchListTile(value: _track, onChanged: (v) => setState(() => _track = v), title: Text(tr(context, 'Count stock', 'متابعة المخزون')),
-              subtitle: Text(tr(context, 'Sold out automatically at zero', 'يصبح غير متاح تلقائياً عند الصفر'))),
-          if (_track)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: TextField(controller: _stock, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: tr(context, 'In stock now', 'المتوفر الآن'))),
+          if (widget.pos.businessType == 'PHARMACY' || _rx)
+            SwitchListTile(
+              value: _rx,
+              onChanged: (v) => setState(() => _rx = v),
+              title: Text(tr(context, 'Needs a prescription', 'يحتاج روشتة')),
+              subtitle: Text(tr(context, 'The cashier records the prescription number. Never sold in the app.', 'يسجل الكاشير رقم الروشتة. لا يباع من التطبيق.')),
             ),
+          if (!_service) ...[
+            SwitchListTile(value: _track, onChanged: (v) => setState(() => _track = v), title: Text(tr(context, 'Count stock', 'متابعة المخزون')),
+                subtitle: Text(tr(context, 'Sold out automatically at zero', 'يصبح غير متاح تلقائياً عند الصفر'))),
+            if (_track && _combos().isEmpty)
+              SwitchListTile(
+                value: _batches,
+                onChanged: (v) => setState(() => _batches = v),
+                title: Text(tr(context, 'Track batches and expiry dates', 'متابعة التشغيلات وتواريخ الصلاحية')),
+                subtitle: Text(tr(context, 'Stock comes in through Stock > Receive. The oldest expiry sells first.', 'يدخل المخزون من المخزون > استلام. الأقرب انتهاءً يباع أولاً.')),
+              ),
+            if (_track)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(children: [
+                  if (!_batches && _combos().isEmpty) ...[
+                    Expanded(
+                      child: TextField(
+                        controller: _stock,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: InputDecoration(labelText: tr(context, 'In stock now', 'المتوفر الآن'), suffixText: _weighed ? 'kg' : null),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: TextField(
+                      controller: _reorder,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: InputDecoration(labelText: tr(context, 'Warn when below', 'نبّه عند أقل من'), suffixText: _weighed ? 'kg' : null),
+                    ),
+                  ),
+                ]),
+              ),
+          ],
           SectionTitle(tr(context, 'Options', 'الاختيارات'),
               trailing: PopupMenuButton<String>(
                 icon: const Icon(Icons.add),
@@ -335,7 +485,25 @@ class _ProductEditorState extends State<ProductEditor> {
               child: Text(tr(context, 'No options. Add a variant group such as Size (Small, Large) or extras such as Extra cheese.',
                   'لا توجد اختيارات. أضف مجموعة مثل الحجم (صغير، كبير) أو إضافات مثل جبنة زيادة.')),
             ),
-          for (final g in _groups) _GroupEditor(group: g, onChanged: () => setState(() {}), onRemove: () => setState(() => _groups.remove(g))),
+          for (final g in _groups)
+            _GroupEditor(group: g, showUnits: _track && !_service, onChanged: () => setState(() {}), onRemove: () => setState(() => _groups.remove(g))),
+          if (!_service && _combos().isNotEmpty) ...[
+            SectionTitle(_track ? tr(context, 'Barcode and stock per variant', 'الباركود والمخزون لكل نوع') : tr(context, 'Barcode per variant', 'الباركود لكل نوع')),
+            for (final c in _combos())
+              Padding(
+                key: ValueKey('v-${c.$1}'),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Row(children: [
+                  Expanded(flex: 3, child: Text(c.$2)),
+                  const SizedBox(width: 12),
+                  Expanded(flex: 3, child: TextField(controller: _row(c.$1).$1, decoration: InputDecoration(isDense: true, labelText: tr(context, 'Barcode', 'الباركود')))),
+                  if (_track) ...[
+                    const SizedBox(width: 12),
+                    Expanded(flex: 2, child: TextField(controller: _row(c.$1).$2, keyboardType: TextInputType.number, decoration: InputDecoration(isDense: true, labelText: tr(context, 'Stock', 'المخزون')))),
+                  ],
+                ]),
+              ),
+          ],
           if (p != null)
             Padding(
               padding: const EdgeInsets.all(16),
@@ -353,8 +521,9 @@ class _ProductEditorState extends State<ProductEditor> {
 }
 
 class _GroupEditor extends StatelessWidget {
-  const _GroupEditor({required this.group, required this.onChanged, required this.onRemove});
+  const _GroupEditor({required this.group, required this.showUnits, required this.onChanged, required this.onRemove});
   final OptionGroup group;
+  final bool showUnits;
   final VoidCallback onChanged;
   final VoidCallback onRemove;
 
@@ -393,7 +562,10 @@ class _GroupEditor extends StatelessWidget {
                   child: TextFormField(
                     initialValue: group.options[i].name,
                     decoration: InputDecoration(labelText: tr(context, 'Choice', 'الاختيار')),
-                    onChanged: (v) => group.options[i] = OptionChoice(group.options[i].id, v, group.options[i].price),
+                    onChanged: (v) {
+                      group.options[i].name = v;
+                      onChanged();
+                    },
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -403,9 +575,21 @@ class _GroupEditor extends StatelessWidget {
                     initialValue: group.options[i].price == 0 ? '' : Money.plain(group.options[i].price),
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(labelText: tr(context, 'Adds', 'يضيف'), prefixText: '+ '),
-                    onChanged: (v) => group.options[i] = OptionChoice(group.options[i].id, group.options[i].name, parseEgp(v) ?? 0),
+                    onChanged: (v) => group.options[i].price = parseEgp(v) ?? 0,
                   ),
                 ),
+                if (showUnits && group.isVariant) ...[
+                  const SizedBox(width: 12),
+                  SizedBox(
+                    width: 100,
+                    child: TextFormField(
+                      initialValue: '${group.options[i].units}',
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(labelText: tr(context, 'Stock units', 'وحدات المخزون'), helperText: '×'),
+                      onChanged: (v) => group.options[i].units = (int.tryParse(v) ?? 1).clamp(1, 1000),
+                    ),
+                  ),
+                ],
                 IconButton(
                   icon: const Icon(Icons.close),
                   onPressed: group.options.length == 1 ? null : () {

@@ -6,6 +6,7 @@ import 'menu_admin.dart';
 import 'reports.dart';
 import 'settings_admin.dart';
 import 'staff_admin.dart';
+import 'stock_admin.dart';
 import 'tables_admin.dart';
 
 /// The back office: what the owner or a manager sets up and checks. The same screens run in the merchant app on a
@@ -23,9 +24,11 @@ class _BackOfficeState extends State<BackOffice> {
 
   @override
   Widget build(BuildContext context) {
+    final food = widget.pos.businessType == 'RESTAURANT' || widget.pos.businessType == 'CAFE';
     final tabs = <(IconData, String, Widget Function())>[
-      (Icons.restaurant_menu, tr(context, 'Menu', 'المنيو'), () => MenuAdmin(pos: widget.pos)),
-      (Icons.table_restaurant_outlined, tr(context, 'Tables', 'الطاولات'), () => TablesAdmin(pos: widget.pos)),
+      (food ? Icons.restaurant_menu : Icons.category_outlined, food ? tr(context, 'Menu', 'المنيو') : tr(context, 'Products', 'الأصناف'), () => MenuAdmin(pos: widget.pos)),
+      (Icons.inventory_2_outlined, tr(context, 'Stock', 'المخزون'), () => StockAdmin(pos: widget.pos)),
+      if (widget.pos.useTables) (Icons.table_restaurant_outlined, tr(context, 'Tables', 'الطاولات'), () => TablesAdmin(pos: widget.pos)),
       (Icons.badge_outlined, tr(context, 'Staff', 'الموظفون'), () => StaffAdmin(pos: widget.pos)),
       (Icons.insights_outlined, tr(context, 'Sales', 'المبيعات'), () => SalesReport(pos: widget.pos)),
       (Icons.point_of_sale_outlined, tr(context, 'Sessions', 'الورديات'), () => SessionsHistory(pos: widget.pos)),
@@ -46,7 +49,7 @@ class _BackOfficeState extends State<BackOffice> {
                 child: ChoiceChip(
                   avatar: Icon(tabs[i].$1, size: 18),
                   label: Text(tabs[i].$2),
-                  selected: _tab == i,
+                  selected: _tab.clamp(0, tabs.length - 1) == i,
                   onSelected: (_) => setState(() => _tab = i),
                 ),
               ),
@@ -54,7 +57,7 @@ class _BackOfficeState extends State<BackOffice> {
         ),
       ),
       const Divider(height: 1),
-      Expanded(child: KeyedSubtree(key: ValueKey(_tab), child: tabs[_tab].$3())),
+      Expanded(child: KeyedSubtree(key: ValueKey('${tabs.length}-$_tab'), child: tabs[_tab.clamp(0, tabs.length - 1)].$3())),
     ]));
   }
 }

@@ -108,9 +108,9 @@ class _HomeScreenState extends State<HomeScreen> {
               color: Theme.of(context).colorScheme.secondaryContainer,
               child: ListTile(
                 key: const Key('order-food'),
-                leading: const Icon(Icons.restaurant_menu),
-                title: Text(tr(context, 'Order food', 'اطلب أكل')),
-                subtitle: Text(tr(context, 'Order from restaurants for pickup, or scan the QR on your table', 'اطلب من المطاعم للاستلام، أو امسح الكود على طاولتك')),
+                leading: const Icon(Icons.storefront),
+                title: Text(tr(context, 'Shops: order and book', 'المحلات: اطلب واحجز')),
+                subtitle: Text(tr(context, 'Restaurants, cafés, grocery, pharmacies, shops and services', 'مطاعم وكافيهات وبقالة وصيدليات ومحلات وخدمات')),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => _open(ShopsScreen(api: widget.api, egyptPost: _wallet?['egyptPost'] as Map<String, dynamic>?)),
               ),

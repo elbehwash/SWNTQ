@@ -44,7 +44,21 @@ class _SettingsFormState extends State<_SettingsForm> {
   late final _header = TextEditingController(text: s['receiptHeader'] as String? ?? '');
   late final _footer = TextEditingController(text: s['receiptFooter'] as String? ?? '');
   late final _taxNo = TextEditingController(text: s['taxRegistrationNo'] as String? ?? '');
+  late String _type = s['businessType'] as String? ?? 'RESTAURANT';
+  late bool _tables = s['useTables'] as bool? ?? true;
+  late bool _kitchen = s['useKitchen'] as bool? ?? true;
+  late bool _appts = s['useAppointments'] as bool? ?? false;
+  late int _slot = s['slotMinutes'] as int? ?? 30;
+  late int _warn = s['expiryWarnDays'] as int? ?? 60;
   bool _saving = false;
+
+  void _setType(String t) => setState(() {
+        _type = t;
+        // Sensible defaults per business type; the owner can still change each switch.
+        _tables = t == 'RESTAURANT';
+        _kitchen = t == 'RESTAURANT' || t == 'CAFE';
+        _appts = t == 'SERVICES';
+      });
 
   List<String> _days(BuildContext c) => S.of(c).lang == 'ar'
       ? ['الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد']
@@ -57,6 +71,12 @@ class _SettingsFormState extends State<_SettingsForm> {
       return;
     }
     final body = {
+      'businessType': _type,
+      'useTables': _tables,
+      'useKitchen': _kitchen,
+      'useAppointments': _appts,
+      'slotMinutes': _slot,
+      'expiryWarnDays': _warn,
       'pricesIncludeTax': _inclTax,
       'taxBps': tax,
       'serviceBps': service,
@@ -90,13 +110,62 @@ class _SettingsFormState extends State<_SettingsForm> {
   Widget build(BuildContext context) {
     final days = _days(context);
     return OfficePage(maxWidth: 820, children: [
-      SectionTitle(tr(context, 'Prices and tax', 'الأسعار والضريبة'),
+      SectionTitle(tr(context, 'Your business', 'نشاطك'),
           trailing: FilledButton(onPressed: _saving ? null : _save, child: Text(tr(context, 'Save', 'حفظ')))),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final t in businessTypes)
+            ChoiceChip(
+              avatar: Icon(businessTypeIcon(t), size: 18),
+              label: Text(businessTypeName(context, t)),
+              selected: _type == t,
+              onSelected: (_) => _setType(t),
+            ),
+        ]),
+      ),
+      SwitchListTile(
+        value: _tables,
+        onChanged: (v) => setState(() => _tables = v),
+        title: Text(tr(context, 'Tables and floor plan', 'الطاولات وخريطة الصالة')),
+        subtitle: Text(tr(context, 'Off: the register opens straight to a counter sale.', 'عند الإيقاف: تفتح الكاشير على بيع مباشر.')),
+      ),
+      SwitchListTile(
+        value: _kitchen,
+        onChanged: (v) => setState(() => _kitchen = v),
+        title: Text(tr(context, 'Kitchen or bar screen', 'شاشة المطبخ أو البار')),
+        subtitle: Text(tr(context, 'Orders are sent to a preparation screen before they are served.', 'تُرسل الطلبات لشاشة التحضير قبل التسليم.')),
+      ),
+      SwitchListTile(
+        value: _appts,
+        onChanged: (v) => setState(() => _appts = v),
+        title: Text(tr(context, 'Appointments', 'المواعيد')),
+        subtitle: Text(tr(context, 'A calendar for services, and booking from the SWNTQ app.', 'تقويم للخدمات والحجز من تطبيق سونتك.')),
+      ),
+      ListTile(
+        enabled: _appts,
+        title: Text(tr(context, 'Booking slots every', 'فترات الحجز كل')),
+        trailing: DropdownButton<int>(
+          value: _slot,
+          items: [for (final m in [10, 15, 20, 30, 60]) DropdownMenuItem(value: m, child: Text(tr(context, '$m min', '$m دقيقة')))],
+          onChanged: _appts ? (v) => setState(() => _slot = v!) : null,
+        ),
+      ),
+      ListTile(
+        title: Text(tr(context, 'Warn before expiry', 'التنبيه قبل انتهاء الصلاحية')),
+        subtitle: Text(tr(context, 'For products tracked by batch, such as medicines.', 'للأصناف المتابعة بالتشغيلة مثل الأدوية.')),
+        trailing: DropdownButton<int>(
+          value: [30, 60, 90, 180].contains(_warn) ? _warn : 60,
+          items: [for (final d in [30, 60, 90, 180]) DropdownMenuItem(value: d, child: Text(tr(context, '$d days', '$d يوم')))],
+          onChanged: (v) => setState(() => _warn = v!),
+        ),
+      ),
+      SectionTitle(tr(context, 'Prices and tax', 'الأسعار والضريبة')),
       SwitchListTile(
         value: _inclTax,
         onChanged: (v) => setState(() => _inclTax = v),
         title: Text(tr(context, 'Menu prices include VAT', 'أسعار المنيو شاملة ضريبة القيمة المضافة')),
-        subtitle: Text(tr(context, 'Usual for restaurants in Egypt. Turn off to add VAT on top.', 'المعتاد في مطاعم مصر. أوقفه لإضافة الضريبة على السعر.')),
+        subtitle: Text(tr(context, 'Usual for shops in Egypt. Turn off to add VAT on top.', 'المعتاد في مطاعم مصر. أوقفه لإضافة الضريبة على السعر.')),
       ),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -130,7 +199,7 @@ class _SettingsFormState extends State<_SettingsForm> {
           }
         }),
         title: Text(tr(context, 'Take orders from the app', 'استقبال الطلبات من التطبيق')),
-        subtitle: Text(tr(context, 'Customers see your menu, order for pickup or from a table QR, and pay with SWNTQ.', 'يرى العملاء المنيو ويطلبون للاستلام أو من كود الطاولة ويدفعون بسونتك.')),
+        subtitle: Text(tr(context, 'Customers see your products, order for pickup (or from a table QR), and pay with SWNTQ.', 'يرى العملاء منتجاتك ويطلبون للاستلام (أو من كود الطاولة) ويدفعون بسونتك.')),
       ),
       ListTile(
         enabled: _online,

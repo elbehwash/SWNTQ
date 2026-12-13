@@ -19,7 +19,7 @@ class StaffAdmin extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text(tr(context,
-                'Cashier: takes orders and payments. Waiter: takes orders. Kitchen: kitchen screen only. Manager: approves voids, refunds, large discounts and cash out, and opens the back office.',
+                'Cashier: takes orders and payments. Waiter: takes orders. Kitchen: preparation screen only. Manager: approves voids, refunds, large discounts and cash out, and opens the back office.',
                 'الكاشير: يأخذ الطلبات والمدفوعات. الويتر: يأخذ الطلبات. المطبخ: شاشة المطبخ فقط. المدير: يوافق على الإلغاء والمرتجع والخصم الكبير وسحب النقدية ويفتح الإدارة.'),
                 style: Theme.of(context).textTheme.bodySmall),
           ),
@@ -30,6 +30,7 @@ class StaffAdmin extends StatelessWidget {
               title: Text('${s['name']}', style: TextStyle(color: s['active'] == true ? null : Theme.of(context).disabledColor)),
               subtitle: Text([
                 roleName(context, s['role'] as String),
+                if (s['bookable'] == true) tr(context, 'takes appointments', 'يستقبل مواعيد'),
                 if (s['hasPin'] != true) tr(context, 'no PIN yet', 'بدون رقم سري'),
                 if (s['active'] != true) tr(context, 'inactive', 'موقوف'),
               ].join(' · ')),
@@ -44,6 +45,7 @@ class StaffAdmin extends StatelessWidget {
     final pin = TextEditingController();
     String role = s?['role'] as String? ?? 'CASHIER';
     bool active = s?['active'] as bool? ?? true;
+    bool bookable = s?['bookable'] as bool? ?? false;
     final owner = role == 'OWNER';
     final ok = await showDialog<bool>(
       context: context,
@@ -72,6 +74,13 @@ class StaffAdmin extends StatelessWidget {
                   labelText: s == null ? tr(ctx, 'PIN (4 to 6 digits)', 'الرقم السري (٤ إلى ٦ أرقام)') : tr(ctx, 'New PIN (leave empty to keep)', 'رقم سري جديد (اتركه فارغاً للإبقاء)'),
                 ),
               ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: bookable,
+                onChanged: (v) => set(() => bookable = v),
+                title: Text(tr(ctx, 'Takes appointments', 'يستقبل مواعيد')),
+                subtitle: Text(tr(ctx, 'Shown in the calendar and in app booking. A PIN is optional then.', 'يظهر في التقويم والحجز من التطبيق. الرقم السري اختياري حينها.')),
+              ),
               if (s != null && !owner)
                 SwitchListTile(contentPadding: EdgeInsets.zero, value: active, onChanged: (v) => set(() => active = v), title: Text(tr(ctx, 'Active', 'نشط'))),
             ]),
@@ -89,6 +98,7 @@ class StaffAdmin extends StatelessWidget {
       if (!owner) 'role': role,
       if (pin.text.isNotEmpty) 'pin': pin.text,
       if (s != null) 'active': active,
+      'bookable': bookable,
     };
     await withApproval(context, pos, (_) async {
       if (s == null) {

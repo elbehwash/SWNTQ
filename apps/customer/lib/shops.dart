@@ -20,6 +20,8 @@ class ShopsScreen extends StatefulWidget {
 class _ShopsScreenState extends State<ShopsScreen> {
   List<Map<String, dynamic>>? _shops;
   List<Map<String, dynamic>> _orders = [];
+  List<Map<String, dynamic>> _bookings = [];
+  String? _type; // null = all
 
   @override
   void initState() {
@@ -31,7 +33,29 @@ class _ShopsScreenState extends State<ShopsScreen> {
     try {
       final shops = (await widget.api.get('/v1/shops') as List).cast<Map<String, dynamic>>();
       final orders = (await widget.api.get('/v1/orders?limit=10') as List).cast<Map<String, dynamic>>();
-      if (mounted) setState(() { _shops = shops; _orders = orders; });
+      final bookings = (await widget.api.get('/v1/bookings?limit=20') as List).cast<Map<String, dynamic>>();
+      if (mounted) setState(() { _shops = shops; _orders = orders; _bookings = bookings; });
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  Future<void> _cancelBooking(Map<String, dynamic> b) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(tr(ctx, 'Cancel this booking?', 'إلغاء هذا الحجز؟')),
+        content: Text('${b['serviceName']} · ${bookingTime(ctx, b['startsAt'] as String)}'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr(ctx, 'Keep', 'إبقاء'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr(ctx, 'Cancel booking', 'إلغاء الحجز'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.api.post('/v1/bookings/${b['id']}/cancel', {});
+      await _load();
     } catch (e) {
       if (mounted) showError(context, e);
     }
@@ -39,9 +63,12 @@ class _ShopsScreenState extends State<ShopsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final upcoming = _bookings.where((b) => b['status'] == 'BOOKED').toList();
+    final types = {for (final s in _shops ?? <Map<String, dynamic>>[]) s['category'] as String? ?? 'OTHER'}.toList()
+      ..sort((a, b) => _typeOrder.indexOf(a).compareTo(_typeOrder.indexOf(b)));
     final active = _orders.where((o) => const {'PLACED', 'SUBMITTED', 'OPEN'}.contains(o['status']) || (o['status'] == 'PAID' && o['kitchenStatus'] != null && o['kitchenStatus'] != 'DONE')).toList();
     return Scaffold(
-      appBar: AppBar(title: Text(tr(context, 'Order food', 'اطلب أكل'))),
+      appBar: AppBar(title: Text(tr(context, 'Shops', 'المحلات'))),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(padding: const EdgeInsets.all(16), children: [
@@ -62,17 +89,56 @@ class _ShopsScreenState extends State<ShopsScreen> {
               ),
             const SizedBox(height: 16),
           ],
+          if (upcoming.isNotEmpty) ...[
+            Text(tr(context, 'Your bookings', 'حجوزاتك'), style: Theme.of(context).textTheme.titleMedium),
+            for (final b in upcoming)
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.event_available),
+                  title: Text('${b['serviceName']} · ${b['shopName'] ?? ''}'),
+                  subtitle: Text('${bookingTime(context, b['startsAt'] as String)} · ${b['staffName']}'),
+                  trailing: TextButton(onPressed: () => _cancelBooking(b), child: Text(tr(context, 'Cancel', 'إلغاء'))),
+                ),
+              ),
+            const SizedBox(height: 16),
+          ],
+          if (types.length > 1)
+            SizedBox(
+              height: 48,
+              child: ListView(scrollDirection: Axis.horizontal, children: [
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: ChoiceChip(label: Text(tr(context, 'All', 'الكل')), selected: _type == null, onSelected: (_) => setState(() => _type = null)),
+                ),
+                for (final t in types)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 8),
+                    child: ChoiceChip(
+                      avatar: Icon(shopTypeIcon(t), size: 18),
+                      label: Text(shopTypeName(context, t)),
+                      selected: _type == t,
+                      onSelected: (_) => setState(() => _type = t),
+                    ),
+                  ),
+              ]),
+            ),
           Text(tr(context, 'Order from', 'اطلب من'), style: Theme.of(context).textTheme.titleMedium),
           if (_shops == null) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
           if (_shops != null && _shops!.isEmpty)
             Padding(padding: const EdgeInsets.all(24), child: Text(tr(context, 'No shops take app orders yet.', 'لا توجد محلات تستقبل الطلبات بعد.'), textAlign: TextAlign.center)),
-          for (final s in _shops ?? <Map<String, dynamic>>[])
+          for (final s in (_shops ?? <Map<String, dynamic>>[]).where((s) => _type == null || (s['category'] ?? 'OTHER') == _type))
             Card(
               child: ListTile(
-                leading: const CircleAvatar(child: Icon(Icons.restaurant)),
+                leading: CircleAvatar(child: Icon(shopTypeIcon(s['category'] as String? ?? 'OTHER'))),
                 title: Text('${s['name']}'),
-                subtitle: Text(s['open'] == true ? tr(context, 'Open now', 'مفتوح الآن') : tr(context, 'Closed now', 'مغلق الآن'),
-                    style: TextStyle(color: s['open'] == true ? Colors.green.shade700 : null)),
+                subtitle: Text.rich(TextSpan(children: [
+                  TextSpan(text: '${shopTypeName(context, s['category'] as String? ?? 'OTHER')} · '),
+                  TextSpan(
+                    text: s['open'] == true ? tr(context, 'Open now', 'مفتوح الآن') : tr(context, 'Closed now', 'مغلق الآن'),
+                    style: TextStyle(color: s['open'] == true ? Colors.green.shade700 : null),
+                  ),
+                  if (s['booking'] == true) TextSpan(text: ' · ${tr(context, 'Book online', 'احجز أونلاين')}'),
+                ])),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () async {
                   await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ShopMenuScreen(api: widget.api, code: s['code'] as String, egyptPost: widget.egyptPost)));
@@ -85,6 +151,39 @@ class _ShopsScreenState extends State<ShopsScreen> {
     );
   }
 }
+
+const _typeOrder = ['RESTAURANT', 'CAFE', 'GROCERY', 'PHARMACY', 'RETAIL', 'SERVICES', 'OTHER'];
+
+String shopTypeName(BuildContext c, String t) => switch (t) {
+      'RESTAURANT' => tr(c, 'Restaurants', 'مطاعم'),
+      'CAFE' => tr(c, 'Cafés', 'كافيهات'),
+      'GROCERY' => tr(c, 'Grocery', 'بقالة'),
+      'PHARMACY' => tr(c, 'Pharmacies', 'صيدليات'),
+      'RETAIL' => tr(c, 'Shops', 'محلات'),
+      'SERVICES' => tr(c, 'Services', 'خدمات'),
+      _ => tr(c, 'Other', 'أخرى'),
+    };
+
+IconData shopTypeIcon(String t) => switch (t) {
+      'RESTAURANT' => Icons.restaurant,
+      'CAFE' => Icons.local_cafe,
+      'GROCERY' => Icons.local_grocery_store,
+      'PHARMACY' => Icons.local_pharmacy,
+      'RETAIL' => Icons.checkroom,
+      'SERVICES' => Icons.content_cut,
+      _ => Icons.storefront,
+    };
+
+/// "Sun 14 Dec · 10:30" in the phone's time.
+String bookingTime(BuildContext c, String iso) {
+  final t = DateTime.parse(iso).toLocal();
+  final ar = S.of(c).lang == 'ar';
+  final days = ar ? ['الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'] : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  final months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return '${days[t.weekday - 1]} ${t.day}${ar ? '/${t.month}' : ' ${months[t.month - 1]}'} · ${_hm(t)}';
+}
+
+String _hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
 String orderStatusText(BuildContext c, Map<String, dynamic> o) {
   final paidBack = (o['refunded'] as int? ?? 0) > 0;
@@ -139,9 +238,16 @@ class _ShopMenuScreenState extends State<ShopMenuScreen> {
   PosTaxRules get _rules => PosTaxRules.fromJson(_shop!);
   PosTotals get _totals => PosPricing.totals([for (final l in _cart) l.total], 0, widget.tableQr != null, _rules);
 
+  bool get _booking => _shop!['booking'] == true;
+
   Future<void> _add(PosProduct p) async {
     if (!p.available) return;
-    if (!p.hasOptions) {
+    if (p.isService && _booking) {
+      final booked = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => BookingScreen(api: widget.api, shop: _shop!, service: p)));
+      if (booked == true && mounted) Navigator.pop(context);
+      return;
+    }
+    if (!p.hasOptions && !p.isWeighed) {
       final same = _cart.where((l) => l.productId == p.id && l.options.isEmpty && l.note == null).firstOrNull;
       setState(() => same != null ? same.qty++ : _cart.add(DraftLine(id: const Uuid().v4(), productId: p.id, name: p.name, unitPrice: p.price, station: p.station)));
       return;
@@ -169,7 +275,7 @@ class _ShopMenuScreenState extends State<ShopMenuScreen> {
     final menu = _menu!;
     final cats = menu.categories.where((c) => menu.products.any((p) => p.categoryId == c.id)).toList();
     final shown = menu.products.where((p) => _category == null || p.categoryId == _category).toList();
-    final count = _cart.fold<int>(0, (a, l) => a + l.qty);
+    final count = _cart.fold<int>(0, (a, l) => a + (l.weighed ? 1 : l.qty));
     return Scaffold(
       appBar: AppBar(
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -209,7 +315,7 @@ class _ShopMenuScreenState extends State<ShopMenuScreen> {
             separatorBuilder: (_, _) => const Divider(height: 1),
             itemBuilder: (context, i) {
               final p = shown[i];
-              final inCart = _cart.where((l) => l.productId == p.id).fold<int>(0, (a, l) => a + l.qty);
+              final inCart = _cart.where((l) => l.productId == p.id).fold<int>(0, (a, l) => a + (l.weighed ? 1 : l.qty));
               return ListTile(
                 contentPadding: const EdgeInsets.symmetric(vertical: 6),
                 enabled: p.available,
@@ -217,12 +323,19 @@ class _ShopMenuScreenState extends State<ShopMenuScreen> {
                 subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   if (p.description != null) Text(p.description!, maxLines: 2, overflow: TextOverflow.ellipsis),
                   const SizedBox(height: 4),
-                  Text(p.available ? '${p.options.any((g) => g.isVariant && g.options.any((o) => o.price > 0)) ? tr(context, 'from ', 'من ') : ''}${_egp(context, p.price)}' : tr(context, 'Sold out', 'نفد'),
+                  Text(
+                      !p.available
+                          ? tr(context, 'Sold out', 'نفد')
+                          : '${p.options.any((g) => g.isVariant && g.options.any((o) => o.price > 0)) ? tr(context, 'from ', 'من ') : ''}${_egp(context, p.price)}'
+                              '${p.isWeighed ? tr(context, ' / kg', ' / كجم') : ''}'
+                              '${p.isService && p.durationMinutes != null ? tr(context, ' · ${p.durationMinutes} min', ' · ${p.durationMinutes} دقيقة') : ''}',
                       style: TextStyle(color: p.available ? Theme.of(context).colorScheme.primary : Colors.red.shade700, fontWeight: FontWeight.w600)),
                 ]),
                 trailing: inCart > 0
                     ? CircleAvatar(radius: 16, child: Text('$inCart'))
-                    : IconButton.filledTonal(onPressed: p.available ? () => _add(p) : null, icon: const Icon(Icons.add)),
+                    : p.isService && _booking
+                        ? FilledButton.tonal(onPressed: p.available ? () => _add(p) : null, child: Text(tr(context, 'Book', 'احجز')))
+                        : IconButton.filledTonal(onPressed: p.available ? () => _add(p) : null, icon: const Icon(Icons.add)),
                 onTap: p.available ? () => _add(p) : null,
               );
             },
@@ -311,14 +424,14 @@ class _CheckoutState extends State<_Checkout> {
               child: Row(children: [
                 IconButton(
                   visualDensity: VisualDensity.compact,
-                  icon: Icon(l.qty == 1 ? Icons.delete_outline : Icons.remove),
+                  icon: Icon(l.qty == 1 || l.weighed ? Icons.delete_outline : Icons.remove),
                   onPressed: () {
-                    setState(() => l.qty == 1 ? widget.cart.remove(l) : l.qty--);
+                    setState(() => l.qty == 1 || l.weighed ? widget.cart.remove(l) : l.qty--);
                     widget.onChanged();
                     if (widget.cart.isEmpty) Navigator.pop(context);
                   },
                 ),
-                Text('${l.qty}×'),
+                Text(l.weighed ? l.qtyText : '${l.qty}×'),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -480,6 +593,173 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> {
         if (status == 'PLACED' || status == 'SUBMITTED')
           TextButton(onPressed: _cancel, child: Text(tr(context, 'Cancel order', 'إلغاء الطلب'))),
       ]),
+    );
+  }
+}
+
+/// Book a service: pick a day, who (or anyone), and a free time. Paid at the shop after the visit.
+class BookingScreen extends StatefulWidget {
+  const BookingScreen({super.key, required this.api, required this.shop, required this.service});
+  final ApiClient api;
+  final Map<String, dynamic> shop;
+  final PosProduct service;
+  @override
+  State<BookingScreen> createState() => _BookingScreenState();
+}
+
+class _BookingScreenState extends State<BookingScreen> {
+  late final List<DateTime> _days = [
+    for (var i = 0; i < 14; i++) DateTime.now().add(Duration(days: i)),
+  ];
+  late DateTime _day = _days.first;
+  String? _staff; // null = anyone
+  List<Map<String, dynamic>>? _slots;
+  String? _picked;
+  final _note = TextEditingController();
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  String _iso(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  Future<void> _load() async {
+    setState(() { _slots = null; _picked = null; });
+    try {
+      final r = await widget.api.get('/v1/shops/${widget.shop['code']}/slots?productId=${widget.service.id}&date=${_iso(_day)}') as List;
+      if (mounted) setState(() => _slots = r.cast<Map<String, dynamic>>());
+    } catch (e) {
+      if (mounted) {
+        setState(() => _slots = []);
+        showError(context, e);
+      }
+    }
+  }
+
+  Future<void> _book() async {
+    setState(() => _busy = true);
+    try {
+      await widget.api.post('/v1/bookings', {
+        'id': const Uuid().v4(),
+        'merchantCode': widget.shop['code'],
+        'productId': widget.service.id,
+        'staffId': ?_staff,
+        'startsAt': _picked,
+        if (_note.text.trim().isNotEmpty) 'note': _note.text.trim(),
+      });
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(Icons.event_available, size: 40),
+          title: Text(tr(ctx, 'Booked', 'تم الحجز')),
+          content: Text(tr(ctx, '${widget.service.name} at ${widget.shop['name']}, ${bookingTime(ctx, _picked!)}. You pay at the shop after your visit.',
+              '${widget.service.name} في ${widget.shop['name']}، ${bookingTime(ctx, _picked!)}. الدفع في المحل بعد الزيارة.')),
+          actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(tr(ctx, 'OK', 'حسناً')))],
+        ),
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        showError(context, e);
+        _load();
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ar = S.of(context).lang == 'ar';
+    final dayNames = ar ? ['اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت', 'أحد'] : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    final staff = <String, String>{
+      for (final s in _slots ?? <Map<String, dynamic>>[])
+        for (final st in (s['staff'] as List).cast<Map<String, dynamic>>()) st['id'] as String: st['name'] as String,
+    };
+    final slots = (_slots ?? []).where((s) => _staff == null || (s['staff'] as List).any((st) => st['id'] == _staff)).toList();
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(widget.service.name),
+          Text('${widget.shop['name']} · ${_egp(context, widget.service.price)} · ${tr(context, '${widget.service.durationMinutes} min', '${widget.service.durationMinutes} دقيقة')}',
+              style: Theme.of(context).textTheme.bodySmall),
+        ]),
+      ),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        Text(tr(context, 'Day', 'اليوم'), style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 64,
+          child: ListView(scrollDirection: Axis.horizontal, children: [
+            for (final d in _days)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 8),
+                child: ChoiceChip(
+                  label: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text(d == _days.first ? tr(context, 'Today', 'اليوم') : dayNames[d.weekday - 1]),
+                    Text('${d.day}/${d.month}', style: Theme.of(context).textTheme.bodySmall),
+                  ]),
+                  selected: _iso(d) == _iso(_day),
+                  onSelected: (_) {
+                    _day = d;
+                    _load();
+                  },
+                ),
+              ),
+          ]),
+        ),
+        if (staff.length > 1) ...[
+          const SizedBox(height: 16),
+          Text(tr(context, 'With', 'مع'), style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            ChoiceChip(label: Text(tr(context, 'Anyone', 'أي شخص')), selected: _staff == null, onSelected: (_) => setState(() { _staff = null; _picked = null; })),
+            for (final e in staff.entries)
+              ChoiceChip(label: Text(e.value), selected: _staff == e.key, onSelected: (_) => setState(() { _staff = e.key; _picked = null; })),
+          ]),
+        ],
+        const SizedBox(height: 16),
+        Text(tr(context, 'Time', 'الوقت'), style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        if (_slots == null)
+          const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
+        else if (slots.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(tr(context, 'No free times this day. Try another day.', 'لا توجد مواعيد متاحة هذا اليوم. جرّب يوماً آخر.'), textAlign: TextAlign.center),
+          )
+        else
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final s in slots)
+              ChoiceChip(
+                label: Text(_hm(DateTime.parse(s['startsAt'] as String).toLocal())),
+                selected: _picked == s['startsAt'],
+                onSelected: (_) => setState(() => _picked = s['startsAt'] as String),
+              ),
+          ]),
+        const SizedBox(height: 16),
+        TextField(controller: _note, decoration: InputDecoration(labelText: tr(context, 'Note for the shop (optional)', 'ملاحظة للمحل (اختياري)'))),
+        const SizedBox(height: 8),
+        Text(tr(context, 'No payment now. You pay at the shop after your visit, with SWNTQ or cash.', 'لا دفع الآن. تدفع في المحل بعد الزيارة بسونتك أو نقداً.'),
+            style: Theme.of(context).textTheme.bodySmall),
+      ]),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: FilledButton(
+            key: const Key('book'),
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+            onPressed: _picked == null || _busy ? null : _book,
+            child: Text(_picked == null
+                ? tr(context, 'Choose a time', 'اختر وقتاً')
+                : tr(context, 'Book ${bookingTime(context, _picked!)}', 'احجز ${bookingTime(context, _picked!)}')),
+          ),
+        ),
+      ),
     );
   }
 }
