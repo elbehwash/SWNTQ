@@ -118,6 +118,55 @@ postgres:
     defaultPoolSize: "50"
     maxClientConn: "2000"
   readReplicasService: true    # history and reports read from replicas (DB_READ_URL)
+  # Least privilege: API and worker log in as a runtime role that can read and write rows, but cannot change the
+  # schema, the migration history or past ledger entries. A job applies each release's migrations as the schema owner.
+  runtimeRole:
+    enabled: true
+    name: swntq_app
+    # Secret of type kubernetes.io/basic-auth (username = name). Staging and prod: synced from Vault.
+    # Default name: <cluster>-runtime. The chart creates it only when backend.createDevSecret is true.
+    secretName: ""
+  migrations:
+    resources:
+      requests: { cpu: 200m, memory: 384Mi }
+      limits: { memory: 512Mi }
+  # Backups: base backups plus continuous WAL archiving to S3-compatible storage, for point-in-time restore.
+  # Needs the CloudNativePG Barman Cloud plugin in cnpg-system (deploy/backup/README.md).
+  backup:
+    enabled: false
+    # Bucket and prefix. On premises: Ceph RGW or MinIO on storage hosts that are not the database hosts.
+    destinationPath: s3://swntq-pg-backups/
+    endpointURL: ""             # e.g. https://s3.backup.swntq.internal
+    endpointCA: {}              # { name: <secret>, key: ca.crt } when the store uses a private CA
+    s3AddressingStyle: path
+    # Secret in this namespace with ACCESS_KEY_ID and ACCESS_SECRET_KEY (from Vault in staging and prod).
+    credentialsSecret: swntq-backup-s3
+    region: ""
+    encryption: ""              # AES256 when the store supports server-side encryption
+    walCompression: zstd
+    dataCompression: snappy
+    walMaxParallel: 4
+    dataJobs: 2
+    retentionPolicy: 35d        # keep enough for a month-end restore plus margin
+    # Full base backup schedule (CloudNativePG cron, with seconds). WAL is archived every few seconds in between.
+    schedule: "0 0 1 * * *"     # daily 01:00
+    # A WAL segment is archived at least this often, which bounds data loss if every database server is lost.
+    archiveTimeout: 60s
+    # Name the backups are filed under (default: the cluster name). A cluster restored from backups must use a new
+    # name here, so it never writes over the history it was restored from.
+    serverName: ""
+    sidecarResources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { memory: 1Gi }
+    # Who the database pods may reach for backups (NetworkPolicy peers).
+    networkPeers:
+      - ipBlock: { cidr: 10.20.30.0/24 }   # storage network (placeholder, set per site)
+    networkPorts: [ { protocol: TCP, port: 443 } ]
+  # Build a new cluster from a backup instead of initdb (disaster restore). Leave empty normally.
+  recovery:
+    enabled: false
+    sourceServerName: swntq-pg  # the cluster name whose backups to use
+    targetTime: ""              # e.g. "2026-12-13 10:15:00+03" for point-in-time; empty = latest
   external:
     host: ""
     port: 5432

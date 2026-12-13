@@ -15,6 +15,14 @@ postgres:
     storageClass: nvme-local
   walStorage:
     storageClass: nvme-local
+  backup:
+    enabled: true
+    destinationPath: s3://swntq-pg-backups/prod/
+    endpointURL: https://s3.backup.swntq.internal   # Ceph RGW on the storage hosts (separate from the database hosts)
+    endpointCA: { name: swntq-internal-ca, key: ca.crt }
+    encryption: AES256
+    networkPeers:
+      - ipBlock: { cidr: 10.20.30.0/24 }   # storage VLAN: set to the real range in step 7
 redis:
   mode: external
   external:

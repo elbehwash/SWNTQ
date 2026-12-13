@@ -45,6 +45,24 @@ spec:
       {{- with $.Values.global.imagePullSecrets }}
       imagePullSecrets: {{ toYaml . | nindent 8 }}
       {{- end }}
+      {{- if include "swntq.leastPrivilege" $ }}
+      initContainers:
+        # Start only once this release's migrations are in (the migration job applies them).
+        - name: await-migrations
+          image: {{ include "swntq.image" (list $ $.Values.image) }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: [await-migrations]
+          {{- include "swntq.containerSecurity" $ | nindent 10 }}
+          env:
+            - name: DB_URL
+              value: {{ include "swntq.dbUrl" $ | quote }}
+            {{- include "swntq.dbCredentials" $ | nindent 12 }}
+            - name: JAVA_TOOL_OPTIONS
+              value: "-XX:MaxRAMPercentage=60 -XX:TieredStopAtLevel=1 -Djava.io.tmpdir=/tmp"
+          resources: {{- toYaml $.Values.postgres.migrations.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      {{- end }}
       containers:
         - name: backend
           image: {{ include "swntq.image" (list $ $.Values.image) }}

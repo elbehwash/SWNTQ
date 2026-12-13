@@ -29,3 +29,9 @@ redis:
 kafka:
   mode: embedded
   replicas: 3
+  backup:
+    enabled: true
+    destinationPath: s3://swntq-pg-backups/staging/
+    endpointURL: https://s3.backup.swntq.internal
+    endpointCA: { name: swntq-internal-ca, key: ca.crt }
+    retentionPolicy: 14d

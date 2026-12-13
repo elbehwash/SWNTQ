@@ -52,6 +52,17 @@ postgres:
     effective_cache_size: 256MB
   pooler:
     enabled: false             # PgBouncer image is pulled from ghcr.io in staging and prod
+  backup:
+    enabled: false             # deploy/local/backup-store.sh, then set true
+    destinationPath: s3://swntq-pg-backups/dev/
+    endpointURL: http://s3.backup-store.svc:8333
+    schedule: "0 0 */6 * * *"
+    retentionPolicy: 7d
+    archiveTimeout: 30s
+    networkPeers:
+      - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: backup-store } }
+        podSelector: { matchLabels: { app: s3 } }
+    networkPorts: [ { protocol: TCP, port: 8333 } ]
 redis:
   mode: embedded
 kafka:

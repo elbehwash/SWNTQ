@@ -22,5 +22,6 @@ class SwntqApplication
 class SchedulingConfig
 
 fun main(args: Array<String>) {
+    if (com.swntq.platform.Migrations.runIfAsked(args)) return
     runApplication<SwntqApplication>(*args)
 }

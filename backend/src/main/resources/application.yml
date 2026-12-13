@@ -6,7 +6,7 @@ spring:
     username: ${DB_USER:postgres}
     password: ${DB_PASSWORD:}
     hikari.maximum-pool-size: ${DB_POOL:20}
-  flyway.enabled: true
+  flyway.enabled: ${FLYWAY_ENABLED:true}   # false on Kubernetes: a separate job migrates (platform/Migrations.kt)
   data.redis:
     host: ${REDIS_HOST:localhost}
     port: ${REDIS_PORT:6379}

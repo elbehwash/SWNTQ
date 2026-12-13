@@ -78,13 +78,25 @@ topologySpreadConstraints:
         {{- include "swntq.selector" . | nindent 8 }}
 {{- end -}}
 
-{{/* Environment shared by API and worker. */}}
-{{- define "swntq.backendEnv" -}}
-- name: SWNTQ_ENVIRONMENT
-  value: {{ .Values.global.environment | quote }}
-- name: DB_URL
-  value: "jdbc:postgresql://{{ include "swntq.dbHost" . }}:5432/swntq{{ if .Values.postgres.pooler.enabled }}?prepareThreshold=0{{ end }}"
-{{- if eq .Values.postgres.mode "cnpg" }}
+{{/* API and worker use the runtime role and a separate migration job (CloudNativePG only). */}}
+{{- define "swntq.leastPrivilege" -}}
+{{- if and (eq .Values.postgres.mode "cnpg") .Values.postgres.runtimeRole.enabled }}true{{ end -}}
+{{- end -}}
+
+{{- define "swntq.runtimeSecret" -}}
+{{- .Values.postgres.runtimeRole.secretName | default (printf "%s-runtime" (include "swntq.pgCluster" .)) -}}
+{{- end -}}
+
+{{/* Credentials the app logs in with. */}}
+{{- define "swntq.dbCredentials" -}}
+{{- if include "swntq.leastPrivilege" . }}
+- name: DB_USER
+  valueFrom: { secretKeyRef: { name: {{ include "swntq.runtimeSecret" . }}, key: username } }
+- name: DB_PASSWORD
+  valueFrom: { secretKeyRef: { name: {{ include "swntq.runtimeSecret" . }}, key: password } }
+- name: FLYWAY_ENABLED
+  value: "false"
+{{- else if eq .Values.postgres.mode "cnpg" }}
 - name: DB_USER
   valueFrom: { secretKeyRef: { name: {{ include "swntq.pgCluster" . }}-app, key: username } }
 - name: DB_PASSWORD
@@ -95,6 +107,19 @@ topologySpreadConstraints:
 - name: DB_PASSWORD
   valueFrom: { secretKeyRef: { name: {{ .Values.backend.existingSecret }}, key: DB_PASSWORD } }
 {{- end }}
+{{- end -}}
+
+{{- define "swntq.dbUrl" -}}
+jdbc:postgresql://{{ include "swntq.dbHost" . }}:5432/swntq{{ if .Values.postgres.pooler.enabled }}?prepareThreshold=0{{ end }}
+{{- end -}}
+
+{{/* Environment shared by API and worker. */}}
+{{- define "swntq.backendEnv" -}}
+- name: SWNTQ_ENVIRONMENT
+  value: {{ .Values.global.environment | quote }}
+- name: DB_URL
+  value: {{ include "swntq.dbUrl" . | quote }}
+{{- include "swntq.dbCredentials" . }}
 - name: DB_POOL
   value: {{ .Values.backend.dbPoolSize | quote }}
 {{- if and (eq .Values.postgres.mode "cnpg") .Values.postgres.readReplicasService (gt (int .Values.postgres.instances) 1) }}

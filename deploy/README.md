@@ -91,9 +91,31 @@ payment p99 3.85 s. The machine was CPU-bound, so this proves correctness under 
 committed once, all 2,348 outbox events relayed to Kafka), not capacity. The capacity numbers in the plan
 (200 / 1,000 / 2,000 payments/s) are to be measured on the staging servers in step 6.
 
+## Database backups, restore and least privilege (step 3)
+
+Backups use the CloudNativePG Barman Cloud plugin (v0.16.0): a base backup on a schedule (daily in prod, taken from a
+standby) plus continuous WAL archiving, so the database can be rebuilt to any second inside the retention window
+(35 days in prod). The store is S3-compatible: Ceph RGW or MinIO on storage hosts that are not the database hosts.
+Details and the restore runbook: [backup/README.md](backup/README.md).
+
+The API and worker no longer log in as the schema owner. They use `swntq_app` (created by the operator), which can
+read and write rows but cannot create, alter or drop anything, cannot touch the migration history, and cannot
+update or delete ledger entries (`journal_entry`, `posting`). Each release runs a `swntq-migrate-<revision>` Job as
+the owner; API and worker pods wait for it in an init container (`await-migrations`).
+
+### Verified on 13 Dec 2026 (k3s, local S3 = SeaweedFS)
+
+| Check | Result |
+|---|---|
+| Base backup to S3 | completed, WAL archiving healthy |
+| Point-in-time restore to 17:12:37 UTC, after 469 more payments were made | 2,656 payments, 2,899 entries: exactly the state at that second; ledger balanced |
+| Restore of the latest state | 3,125 payments, 3,418 entries (all of them); ledger balanced; ready in 54 s |
+| App logs in as `swntq_app` | 30 connections as `swntq_app`, none as owner; smoke test 9/9 |
+| `swntq_app` tries UPDATE/DELETE on ledger, CREATE/ALTER | refused (backend test, 19/19 tests pass) |
+
 ## Still to come (build order in the plan)
 
-3. Postgres: backups and point-in-time recovery to object storage, restore test, migrations as a separate job with a DDL-only role.
-4. Security: Istio ambient mTLS, Vault + External Secrets, HSM (PKCS#11), Kyverno (signed images only), audit log.
+4. Security: Istio ambient mTLS, Vault + External Secrets, Kyverno (signed images only), audit log.
 5. Monitoring: Prometheus, Grafana, Loki, Tempo, alerts and SLOs.
-6. CI/CD and load tests: build, scan, sign, Argo CD, k6 with the TPS report.
+6. CI/CD and load tests: build, scan, sign, Argo CD, k6 report.
+7. Proxmox: Terraform and Ansible for the VMs, RKE2, storage and network.

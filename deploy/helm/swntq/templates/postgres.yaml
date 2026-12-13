@@ -14,9 +14,48 @@ spec:
   primaryUpdateStrategy: unsupervised
   enableSuperuserAccess: false
   bootstrap:
+    {{- if $pg.recovery.enabled }}
+    {{- if not $pg.backup.serverName }}
+    {{- fail "postgres.recovery needs postgres.backup.serverName set to a new name, so the restored cluster files its own backups apart from the ones it was restored from" }}
+    {{- end }}
+    {{- if eq $pg.backup.serverName $pg.recovery.sourceServerName }}
+    {{- fail "postgres.backup.serverName must differ from postgres.recovery.sourceServerName" }}
+    {{- end }}
+    recovery:
+      source: origin
+      database: swntq
+      owner: swntq
+      {{- with $pg.recovery.targetTime }}
+      recoveryTarget: { targetTime: {{ . | quote }} }
+      {{- end }}
+    {{- else }}
     initdb: { database: swntq, owner: swntq, dataChecksums: true }
+    {{- end }}
+  {{- if $pg.recovery.enabled }}
+  externalClusters:
+    - name: origin
+      plugin:
+        name: barman-cloud.cloudnative-pg.io
+        parameters:
+          barmanObjectName: {{ include "swntq.pgCluster" . }}-backup
+          serverName: {{ $pg.recovery.sourceServerName }}
+  {{- end }}
+  {{- if $pg.backup.enabled }}
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: {{ include "swntq.pgCluster" . }}-backup
+        {{- with $pg.backup.serverName }}
+        serverName: {{ . }}
+        {{- end }}
+  {{- end }}
   postgresql:
-    parameters: {{- toYaml $pg.parameters | nindent 6 }}
+    parameters:
+      {{- toYaml $pg.parameters | nindent 6 }}
+      {{- if $pg.backup.enabled }}
+      archive_timeout: {{ $pg.backup.archiveTimeout | quote }}
+      {{- end }}
     {{- if and $pg.synchronous.enabled (gt (int $pg.instances) 1) }}
     synchronous:
       method: any
@@ -34,6 +73,17 @@ spec:
     storageClass: {{ . }}
     {{- end }}
   resources: {{- toYaml $pg.resources | nindent 4 }}
+  {{- if include "swntq.leastPrivilege" . }}
+  # Runtime role for the app: rows only. Privileges are granted by the migrations (afterMigrate.sql).
+  managed:
+    roles:
+      - name: {{ $pg.runtimeRole.name }}
+        ensure: present
+        login: true
+        inherit: true
+        connectionLimit: -1
+        passwordSecret: { name: {{ include "swntq.runtimeSecret" . }} }
+  {{- end }}
   affinity:
     enablePodAntiAffinity: true
     topologyKey: {{ .Values.global.topologyKey }}

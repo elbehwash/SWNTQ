@@ -93,6 +93,7 @@ spec:
         - podSelector: { matchLabels: { swntq.com/backend: "true" } }
         - podSelector: { matchLabels: { cnpg.io/podRole: pooler } }
         - podSelector: { matchLabels: { cnpg.io/cluster: {{ include "swntq.pgCluster" . }} } }
+        - podSelector: { matchLabels: { swntq.com/migrations: "true" } }
       ports: [ { protocol: TCP, port: 5432 } ]
     - from:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: cnpg-system } }
@@ -106,6 +107,26 @@ spec:
       ports: [ { protocol: TCP, port: 5432 }, { protocol: TCP, port: 8000 } ]
     # The instance manager watches its Cluster through the Kubernetes API (address differs per cluster).
     - ports: [ { protocol: TCP, port: 443 }, { protocol: TCP, port: 6443 } ]
+    {{- if or .Values.postgres.backup.enabled .Values.postgres.recovery.enabled }}
+    # Backups and WAL archive (S3-compatible store).
+    - to: {{- toYaml .Values.postgres.backup.networkPeers | nindent 8 }}
+      ports: {{- toYaml .Values.postgres.backup.networkPorts | nindent 8 }}
+    {{- end }}
+{{- if include "swntq.leastPrivilege" . }}
+---
+# Migration job: talks to the primary database only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: migrations
+  labels: {{- include "swntq.labels" . | nindent 4 }}
+spec:
+  podSelector: { matchLabels: { swntq.com/migrations: "true" } }
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to: [ { podSelector: { matchLabels: { cnpg.io/cluster: {{ include "swntq.pgCluster" . }} } } } ]
+      ports: [ { protocol: TCP, port: 5432 } ]
+{{- end }}
 {{- if .Values.postgres.pooler.enabled }}
 ---
 apiVersion: networking.k8s.io/v1

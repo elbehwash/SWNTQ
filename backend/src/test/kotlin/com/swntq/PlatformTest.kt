@@ -28,6 +28,7 @@ class PlatformTest {
     @Autowired lateinit var limiter: RateLimiter
     @Autowired lateinit var hub: MerchantEventHub
     @Autowired lateinit var jdbc: JdbcClient
+    @Autowired lateinit var tx: org.springframework.transaction.support.TransactionTemplate
 
     private fun base() = "http://localhost:${env.getProperty("local.server.port")}"
 
@@ -66,5 +67,29 @@ class PlatformTest {
     @Test
     fun `scheduler lock table exists`() {
         assertEquals(0, jdbc.sql("SELECT COUNT(*) FROM shedlock WHERE lock_until > now() + interval '1 day'").query(Int::class.java).single())
+    }
+
+    @Test
+    fun `runtime database role can write rows but not change the ledger or the schema`() {
+        jdbc.sql("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'swntq_app') THEN CREATE ROLE swntq_app NOLOGIN; END IF; END $$").update()
+        val grants = javaClass.getResource("/db/migration/afterMigrate.sql")!!.readText()
+        jdbc.sql(grants).update()
+        fun asApp(sql: String): String = try {
+            tx.execute {
+                jdbc.sql("SET LOCAL ROLE swntq_app").update()
+                if (sql.startsWith("SELECT")) jdbc.sql(sql).query().singleValue() else jdbc.sql(sql).update()
+                it.setRollbackOnly()
+            }
+            "ok"
+        } catch (e: Exception) {
+            if (generateSequence<Throwable>(e) { it.cause }.any { it.message?.let { m -> "permission denied" in m || "must be owner" in m } == true }) "denied" else throw e
+        }
+        assertEquals("ok", asApp("UPDATE otp_challenge SET attempts = attempts WHERE false"))
+        assertEquals("ok", asApp("SELECT count(*) FROM flyway_schema_history"))
+        assertEquals("denied", asApp("UPDATE journal_entry SET description = description WHERE false"))
+        assertEquals("denied", asApp("DELETE FROM posting WHERE false"))
+        assertEquals("denied", asApp("DELETE FROM flyway_schema_history WHERE false"))
+        assertEquals("denied", asApp("CREATE TABLE should_not_exist (id int)"))
+        assertEquals("denied", asApp("ALTER TABLE payment ADD COLUMN x int"))
     }
 }
