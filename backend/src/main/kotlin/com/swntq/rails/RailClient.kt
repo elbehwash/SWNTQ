@@ -31,6 +31,8 @@ class RailClient(
     private val executor = Executors.newVirtualThreadPerTaskExecutor()
     private val failures = AtomicInteger(0)
     private val openUntil = AtomicLong(0)
+    /** Bulkhead: at most this many Egypt Post calls in flight; a slow partner cannot tie up every request thread. */
+    private val inFlight = java.util.concurrent.Semaphore(props.egyptPost.maxConcurrentCalls)
 
     fun linkAccount(req: LinkAccountRequest) =
         call("LINK_ACCOUNT", req.idempotencyKey, null, req.copy(nationalId = "***")) { gateway.linkAccount(req) }
@@ -51,7 +53,9 @@ class RailClient(
         val started = clock.millis()
         val result: RailResult<T> = if (breakerOpen()) {
             RailResult.Unavailable("Egypt Post circuit open")
-        } else {
+        } else if (!inFlight.tryAcquire()) {
+            RailResult.Unavailable("Egypt Post busy")
+        } else try {
             try {
                 val r = CompletableFuture.supplyAsync({ fn() }, executor).get(props.egyptPost.timeoutMs, TimeUnit.MILLISECONDS)
                 failures.set(0)
@@ -62,6 +66,8 @@ class RailClient(
                 log.warn("Egypt Post call {} failed", op, e)
                 trip(); RailResult.Unavailable("Egypt Post error: ${e.cause?.message ?: e.message}")
             }
+        } finally {
+            inFlight.release()
         }
         record(op, key, amount, logged, result, (clock.millis() - started).toInt())
         return result

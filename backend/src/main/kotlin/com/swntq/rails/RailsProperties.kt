@@ -17,5 +17,6 @@ data class RailsProperties(val egyptPost: EgyptPost = EgyptPost()) {
         val inboundMaxSkewSeconds: Long = 300,
         val breakerFailureThreshold: Int = 5,
         val breakerOpenMs: Long = 30_000,
+        val maxConcurrentCalls: Int = 200,
     )
 }

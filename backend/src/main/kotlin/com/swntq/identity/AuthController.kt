@@ -1,6 +1,10 @@
 package com.swntq.identity
 
+import com.swntq.platform.RateLimitProperties
+import com.swntq.platform.RateLimiter
+import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.Valid
+import java.time.Duration
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
 import org.springframework.security.core.annotation.AuthenticationPrincipal
@@ -27,10 +31,23 @@ data class Me(val userId: String, val phone: String, val fullName: String?, val 
 
 @RestController
 @RequestMapping("/v1/auth")
-class AuthController(private val auth: AuthService, private val users: UserRepository) {
+class AuthController(
+    private val auth: AuthService,
+    private val users: UserRepository,
+    private val limiter: RateLimiter,
+    private val limits: RateLimitProperties,
+) {
 
+    /** Each code is an SMS we pay for: limited per phone and per client address (stops SMS pumping). */
     @PostMapping("/otp/request")
-    fun requestOtp(@Valid @RequestBody b: OtpRequestBody) = auth.requestOtp(b.phone)
+    fun requestOtp(@Valid @RequestBody b: OtpRequestBody, request: HttpServletRequest): OtpRequested {
+        val phone = Phone.normalize(b.phone)
+        val wait = "Too many codes requested. Try again later"
+        limiter.check("otp-phone-10m", phone, limits.otpPerPhonePer10Minutes, Duration.ofMinutes(10), wait)
+        limiter.check("otp-phone-day", phone, limits.otpPerPhonePerDay, Duration.ofDays(1), wait)
+        limiter.check("otp-ip-hour", request.remoteAddr, limits.otpPerIpPerHour, Duration.ofHours(1), wait)
+        return auth.requestOtp(b.phone)
+    }
 
     @PostMapping("/otp/verify")
     fun verifyOtp(@Valid @RequestBody b: OtpVerifyBody) = auth.verifyOtp(b.phone, b.code, b.role, b.devicePublicKey, b.deviceName)

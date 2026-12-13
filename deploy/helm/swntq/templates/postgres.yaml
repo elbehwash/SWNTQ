@@ -42,21 +42,23 @@ spec:
     labels:
       swntq.com/database: "true"
 {{- if $pg.pooler.enabled }}
+{{- range $type := list "rw" "ro" }}
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: Pooler
 metadata:
-  name: {{ include "swntq.pgCluster" . }}-pooler-rw
-  labels: {{- include "swntq.labels" . | nindent 4 }}
+  name: {{ include "swntq.pgCluster" $ }}-pooler-{{ $type }}
+  labels: {{- include "swntq.labels" $ | nindent 4 }}
 spec:
-  cluster: { name: {{ include "swntq.pgCluster" . }} }
+  cluster: { name: {{ include "swntq.pgCluster" $ }} }
   instances: {{ $pg.pooler.instances }}
-  type: rw
+  type: {{ $type }}
   pgbouncer:
     poolMode: transaction
     parameters:
       default_pool_size: {{ $pg.pooler.defaultPoolSize | quote }}
       max_client_conn: {{ $pg.pooler.maxClientConn | quote }}
       max_prepared_statements: "200"
+{{- end }}
 {{- end }}
 {{- end }}

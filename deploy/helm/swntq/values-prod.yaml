@@ -2,6 +2,9 @@
 global:
   environment: prod
   imageRegistry: registry.swntq.internal
+  # Kubernetes nodes are Proxmox VMs. Each VM is labelled with the Proxmox host it runs on, so two replicas never
+  # share a physical host (the rack is labelled too: topology.kubernetes.io/zone).
+  topologyKey: swntq.com/proxmox-host
 backend:
   egyptPost:
     mode: live

@@ -74,6 +74,7 @@ class TreasuryService(
     }
 
     @Scheduled(fixedDelayString = "\${swntq.treasury.check-interval-ms:900000}", initialDelayString = "\${swntq.treasury.initial-delay-ms:60000}")
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name = "treasury-check", lockAtMostFor = "PT10M")
     fun check() {
         val s = runCatching { status() }.getOrElse { log.error("Prefund check failed", it); return }
         if (s.level == "CRITICAL" || s.level == "WARNING") {

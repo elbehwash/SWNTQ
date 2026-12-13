@@ -18,3 +18,10 @@ swntq:
     afternoon-cron: "-"
   treasury:
     initial-delay-ms: 3600000
+  # Tests sign in many devices from one address: keep the per-address limits out of the way,
+  # but keep the per-phone OTP limit real (PlatformTest checks it).
+  rate-limits:
+    otp-per-ip-per-hour: 100000
+    anonymous-per-ip-per-minute: 100000
+    user-per-minute: 100000
+    payments-per-user-per-minute: 100000

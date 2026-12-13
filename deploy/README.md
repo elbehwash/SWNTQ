@@ -63,9 +63,36 @@ helm upgrade --install swntq deploy/helm/swntq -n swntq -f deploy/helm/swntq/val
 Secrets are never in the chart outside dev: staging and prod read the `swntq-backend` Secret, which External Secrets
 writes from Vault (step 4). The chart refuses `createDevSecret` when `global.environment=prod`.
 
+## Backend changes for many pods (step 2)
+
+| Change | Where | Why |
+| --- | --- | --- |
+| Transactional outbox relay to Kafka | `platform/Outbox.kt` | A payment and its event commit together; the worker ships events to `swntq.payment.completed` (12 partitions, keyed by merchant), at least once |
+| Merchant live screens across pods | `MerchantEventsFromKafka`, `MerchantEventHub.deliver` | Every API pod reads the topic in its own group and pushes to the devices connected to it; duplicates dropped by payment id |
+| Rate limits shared through Valkey | `platform/RateLimits.kt`, `AuthController` | Per IP when signed out, per user when signed in, tighter on paying; OTP codes per phone (3 per 10 min, 10 a day) and per address (30 an hour) against SMS pumping. Falls back to per-pod counting if Valkey is down |
+| Read replicas | `platform/ReadReplica.kt`, `LedgerService.statement` | Statement/history reads go to `-ro` (or the read pooler); balances and limits always read the primary |
+| Scheduler locks | `platform/Locks.kt`, `V6__platform_locks.sql` | Settlement and treasury jobs can never run twice at once, even if two workers overlap |
+| Egypt Post bulkhead | `RailClient` | At most 200 Egypt Post calls in flight (on top of the timeout and circuit breaker) |
+
+Idempotency stays in Postgres (unique key on the journal entry, inside the payment transaction): it is the only place
+that can guarantee "charged once" together with the ledger. Valkey only carries counters.
+
+Not yet: the POS branch adds kitchen and order events (`PosNotice`) that need the same Kafka fan-out once it is merged.
+
+### Load test (k6, `deploy/loadtest`)
+
+`payments.js` signs in merchants and customers, tops up wallets at the test post office, then runs a constant rate of
+device-signed QR payments (80%) and history reads (20%). `run-in-cluster.sh RATE DURATION` runs it as a Job inside the
+cluster. Deploy with `-f deploy/loadtest/values-loadtest.yaml` on top of the dev values (lifts per-address limits).
+
+Result on the 4-vCPU sandbox (single k3s node also running 3 Postgres instances, Kafka, Valkey and k6 itself), 13 Dec 2026:
+asked for 100 iterations/s for 60 s; it sustained about 25 payments/s plus reads, **0 errors in 4,007 requests**,
+payment p99 3.85 s. The machine was CPU-bound, so this proves correctness under concurrency (every payment
+committed once, all 2,348 outbox events relayed to Kafka), not capacity. The capacity numbers in the plan
+(200 / 1,000 / 2,000 payments/s) are to be measured on the staging servers in step 6.
+
 ## Still to come (build order in the plan)
 
-2. Backend for high load: idempotency in Valkey, outbox to Kafka, read-replica routing, Egypt Post circuit breaker, ShedLock.
 3. Postgres: backups and point-in-time recovery to object storage, restore test, migrations as a separate job with a DDL-only role.
 4. Security: Istio ambient mTLS, Vault + External Secrets, HSM (PKCS#11), Kyverno (signed images only), audit log.
 5. Monitoring: Prometheus, Grafana, Loki, Tempo, alerts and SLOs.

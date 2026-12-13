@@ -21,6 +21,14 @@ backend:
     # CIDRs of Egypt Post's endpoints; egress to anything else is blocked by network policy.
     cidrs: []
   dbPoolSize: 20
+  # Per-pod limits shared through Valkey (env names as the backend reads them).
+  rateLimits:
+    RL_ANON_PER_MIN: 120
+    RL_USER_PER_MIN: 300
+    RL_PAY_PER_MIN: 20
+    RL_OTP_PHONE_10M: 3
+    RL_OTP_PHONE_DAY: 10
+    RL_OTP_IP_HOUR: 30
   extraEnv: []
   # Secret with JWT_SECRET, DATA_KEY, LOOKUP_PEPPER, EGYPT_POST_HMAC_SECRET.
   # In staging and prod it is written by External Secrets from Vault (step 4); the chart never holds real secrets.
@@ -109,7 +117,7 @@ postgres:
     instances: 3
     defaultPoolSize: "50"
     maxClientConn: "2000"
-  readReplicasService: true    # -ro service for reports and history (wired in step 2)
+  readReplicasService: true    # history and reports read from replicas (DB_READ_URL)
   external:
     host: ""
     port: 5432

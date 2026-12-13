@@ -78,6 +78,7 @@ class SettlementService(
 
     /** 07:00 Cairo every day; does nothing on non-working days. */
     @Scheduled(cron = "\${swntq.settlement.morning-cron:0 0 7 * * *}", zone = "Africa/Cairo")
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name = "settlement-morning", lockAtMostFor = "PT2H")
     fun morning() {
         val today = LocalDate.now(clock.withZone(CAIRO))
         if (!days.isWorkingDay(today)) return
@@ -88,6 +89,7 @@ class SettlementService(
 
     /** 15:00 Cairo on working days: reconcile the business date whose value date is today. */
     @Scheduled(cron = "\${swntq.settlement.afternoon-cron:0 0 15 * * *}", zone = "Africa/Cairo")
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name = "settlement-afternoon", lockAtMostFor = "PT2H")
     fun afternoon() {
         val today = LocalDate.now(clock.withZone(CAIRO))
         if (!days.isWorkingDay(today)) return

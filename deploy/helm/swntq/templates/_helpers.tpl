@@ -97,6 +97,14 @@ topologySpreadConstraints:
 {{- end }}
 - name: DB_POOL
   value: {{ .Values.backend.dbPoolSize | quote }}
+{{- if and (eq .Values.postgres.mode "cnpg") .Values.postgres.readReplicasService (gt (int .Values.postgres.instances) 1) }}
+- name: DB_READ_URL
+  value: "jdbc:postgresql://{{ include "swntq.pgCluster" . }}{{ if .Values.postgres.pooler.enabled }}-pooler-ro{{ else }}-ro{{ end }}:5432/swntq{{ if .Values.postgres.pooler.enabled }}?prepareThreshold=0{{ end }}"
+{{- end }}
+- name: REDIS_ENABLED
+  value: {{ or (eq .Values.redis.mode "embedded") (ne .Values.redis.external.host "") | quote }}
+- name: KAFKA_ENABLED
+  value: {{ or (eq .Values.kafka.mode "embedded") (ne .Values.kafka.external.bootstrap "") | quote }}
 - name: REDIS_HOST
   value: {{ include "swntq.redisHost" . | quote }}
 - name: REDIS_PORT
@@ -112,6 +120,10 @@ topologySpreadConstraints:
 {{- range $k := list "JWT_SECRET" "DATA_KEY" "LOOKUP_PEPPER" "EGYPT_POST_HMAC_SECRET" }}
 - name: {{ $k }}
   valueFrom: { secretKeyRef: { name: {{ $.Values.backend.existingSecret }}, key: {{ $k }} } }
+{{- end }}
+{{- range $k, $v := .Values.backend.rateLimits }}
+- name: {{ $k }}
+  value: {{ if kindIs "float64" $v }}{{ int64 $v | quote }}{{ else }}{{ $v | quote }}{{ end }}
 {{- end }}
 {{- with .Values.backend.extraEnv }}
 {{ toYaml . }}

@@ -1,5 +1,9 @@
 package com.swntq.identity
 
+import com.swntq.platform.ApiRateLimitFilter
+import com.swntq.platform.RateLimitProperties
+import com.swntq.platform.RateLimiter
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter
 import com.nimbusds.jose.jwk.source.ImmutableSecret
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -46,7 +50,7 @@ class SecurityConfig(private val props: SecurityProperties) {
     fun jwtDecoder(): JwtDecoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build()
 
     @Bean
-    fun filterChain(http: HttpSecurity): SecurityFilterChain {
+    fun filterChain(http: HttpSecurity, limiter: RateLimiter, limits: RateLimitProperties): SecurityFilterChain {
         val converter = JwtAuthenticationConverter().apply {
             setJwtGrantedAuthoritiesConverter { jwt -> listOf(SimpleGrantedAuthority("ROLE_" + jwt.getClaimAsString("role"))) }
         }
@@ -66,6 +70,7 @@ class SecurityConfig(private val props: SecurityProperties) {
                 it.anyRequest().authenticated()
             }
             .oauth2ResourceServer { rs -> rs.jwt { it.jwtAuthenticationConverter(converter) } }
+            .addFilterAfter(ApiRateLimitFilter(limiter, limits), BearerTokenAuthenticationFilter::class.java)
         return http.build()
     }
 }

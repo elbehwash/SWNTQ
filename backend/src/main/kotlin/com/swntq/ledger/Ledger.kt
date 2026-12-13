@@ -66,7 +66,7 @@ class InsufficientFunds : Unprocessable("insufficient_funds", "Not enough balanc
  * Hot platform accounts are "lazy": they are never locked and their balance is the sum of their postings.
  */
 @Service
-class LedgerService(private val jdbc: JdbcClient) {
+class LedgerService(private val jdbc: JdbcClient, private val replica: com.swntq.platform.ReadOnlyJdbc) {
 
     @Transactional(propagation = Propagation.REQUIRED)
     fun post(req: EntryRequest): PostedEntry {
@@ -139,8 +139,9 @@ class LedgerService(private val jdbc: JdbcClient) {
         ).args(row.first.name, accountId).query(Long::class.java).single()!!
     }
 
+    /** History is read from a replica: it never decides a payment, and it is the busiest read. */
     fun statement(accountId: UUID, limit: Int = 50, beforePostingId: Long? = null): List<StatementLine> =
-        jdbc.sql(
+        replica.client.sql(
             """SELECT p.entry_id, e.type, e.reference, e.description, p.direction, p.amount, p.balance_after, e.created_at
                FROM posting p JOIN journal_entry e ON e.id = p.entry_id
                WHERE p.account_id = ? AND (CAST(? AS BIGINT) IS NULL OR p.id < ?)
