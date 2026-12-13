@@ -108,6 +108,7 @@ class ApiClient extends ChangeNotifier {
 
   Future<dynamic> get(String path) => _send('GET', path);
   Future<dynamic> post(String path, Object body) => _send('POST', path, body: body);
+  Future<dynamic> put(String path, Object body) => _send('PUT', path, body: body);
   Future<dynamic> delete(String path) => _send('DELETE', path);
 
   /// A money-moving request: idempotent and signed with the device key.
@@ -116,7 +117,13 @@ class ApiClient extends ChangeNotifier {
       _send('POST', path, body: body, idempotencyKey: idempotencyKey ?? const Uuid().v4(), sign: true);
 
   Uri uri(String path) => Uri.parse('$baseUrl$path');
-  Map<String, String> authHeaders() => {if (_access != null) 'Authorization': 'Bearer $_access'};
+  Map<String, String> authHeaders() => {
+        if (_access != null) 'Authorization': 'Bearer $_access',
+        'X-Staff-Token': ?staffToken,
+      };
+
+  /// Point of sale: the staff member signed in with their PIN on a shared device (null: the owner).
+  String? staffToken;
 
   Future<dynamic> _send(
     String method,

@@ -8,10 +8,10 @@ Technical design: https://claude.ai/artifact/JkfDaBRotSEK9b6jK49M6B
 
 | Folder | What it is |
 | --- | --- |
-| `backend/` | Kotlin + Spring Boot 4 API on PostgreSQL: ledger, sign-in, wallet, QR payments, settlement, Egypt Post adapter |
-| `apps/customer/` | Flutter app (Android + iOS): sign up, top up, scan and pay, history. Arabic and English |
-| `apps/merchant/` | Flutter POS app (Android + iOS): register a business, charge by QR, live payment alerts, sales, shop QR |
-| `packages/swntq_core/` | Shared Flutter code: API client, device signing key, sign-in and PIN screens, strings, theme |
+| `backend/` | Kotlin + Spring Boot 4 API on PostgreSQL: ledger, sign-in, wallet, QR payments, settlement, Egypt Post adapter, point of sale (`pos/`: menu, tables, staff PINs, cashier sessions, orders, kitchen, refunds, app ordering, audit log) |
+| `apps/customer/` | Flutter app (Android + iOS): sign up, top up, scan and pay, history, order food from shops or a table QR. Arabic and English |
+| `apps/merchant/` | Flutter point of sale (Android, iOS tablets and web): floor plan and register, cash and SWNTQ QR payments, split bills, kitchen screen, cash drawer sessions, app orders, refunds, works offline. `lib/pos/backoffice/` is the back office (menu, tables, staff, settings, sales, audit) and is also the merchant website (`flutter build web`, open with `?view=office`) |
+| `packages/swntq_core/` | Shared Flutter code: API client, device signing key, sign-in and PIN screens, strings, theme, POS models and pricing (same rules as the server), offline queue, bundled Arabic font |
 | `infra/` | Docker Compose for local development |
 | `.github/workflows/` | CI: backend tests on PostgreSQL, Flutter analyze and tests |
 | `docs/egypt-post-api.md` | The interface specification Egypt Post builds to |

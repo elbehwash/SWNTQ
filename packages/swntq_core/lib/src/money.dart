@@ -8,6 +8,9 @@ class Money {
     return 'EGP ${NumberFormat('#,##0.00', 'en').format(egp)}';
   }
 
+  /// Plain amount for an input field: 1250 -> "12.50", 1200 -> "12".
+  static String plain(int piastres) => piastres % 100 == 0 ? '${piastres ~/ 100}' : (piastres / 100).toStringAsFixed(2);
+
   /// Parses user input such as "120.5" or "١٢٠٫٥" into piastres. Returns null if invalid.
   static int? parse(String input) {
     const arabic = '٠١٢٣٤٥٦٧٨٩';

@@ -730,7 +730,7 @@ class OrderService(
             }
             for (c in picks) {
                 unit += c.price
-                snapshot += mapOf("group" to g.id, "groupName" to g.name, "option" to c.id, "name" to c.name, "price" to c.price)
+                snapshot += mapOf("group" to g.id, "groupName" to g.name, "option" to c.id, "name" to c.name, "price" to c.price, "variant" to (g.min == 1 && g.max == 1))
                 if (g.min == 1 && g.max == 1) variantNames += c.name
             }
         }

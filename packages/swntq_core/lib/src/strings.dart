@@ -134,3 +134,6 @@ class S {
     'err.partner_unavailable': {'ar': 'خدمة البريد المصري غير متاحة الآن', 'en': 'Egypt Post is unavailable right now'},
   };
 }
+
+/// Inline Arabic/English text for screens whose copy lives next to the UI (point of sale, ordering).
+String tr(BuildContext context, String en, String ar) => S.of(context).isArabic ? ar : en;

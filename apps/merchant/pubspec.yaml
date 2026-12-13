@@ -39,6 +39,7 @@ dependencies:
   swntq_core:
     path: ../../packages/swntq_core
   intl: ^0.20.3
+  uuid: ^4.7.0
 
 dev_dependencies:
   flutter_test:

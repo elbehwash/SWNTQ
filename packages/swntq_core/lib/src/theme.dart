@@ -10,6 +10,7 @@ class SwntqTheme {
   static ThemeData light() => ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: seed),
         useMaterial3: true,
+        fontFamilyFallback: arabicFallback,
         inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder()),
         filledButtonTheme: FilledButtonThemeData(
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
@@ -19,11 +20,15 @@ class SwntqTheme {
   static ThemeData dark() => ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.dark),
         useMaterial3: true,
+        fontFamilyFallback: arabicFallback,
         inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder()),
         filledButtonTheme: FilledButtonThemeData(
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
         ),
       );
+
+  /// The bundled Arabic font, used for any character the default font lacks.
+  static const arabicFallback = ['packages/swntq_core/NotoSansArabic'];
 
   static const locales = [Locale('ar', 'EG'), Locale('en')];
   static const delegates = [

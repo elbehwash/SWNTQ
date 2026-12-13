@@ -3,6 +3,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:swntq_core/swntq_core.dart';
 
 import 'pay.dart';
+import 'shops.dart';
 
 /// Scans a merchant QR (static shop code or a one-time payment request) and opens the payment screen.
 class ScanScreen extends StatefulWidget {
@@ -22,6 +23,17 @@ class _ScanScreenState extends State<ScanScreen> {
     if (_handling) return;
     _handling = true;
     try {
+      if (code.startsWith('swntq://table/')) {
+        // A restaurant table: open its menu; the order goes to this table.
+        final t = (await widget.api.post('/v1/shops/table', {'qr': code}) as Map).cast<String, dynamic>();
+        if (!mounted) return;
+        await _controller.stop();
+        if (!mounted) return;
+        await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+          builder: (_) => ShopMenuScreen(api: widget.api, code: t['shopCode'] as String, tableQr: t['tableQr'] as String, tableName: t['tableName'] as String?, egyptPost: widget.egyptPost),
+        ));
+        return;
+      }
       final payee = await widget.api.post('/v1/qr/resolve', {'qr': code}) as Map<String, dynamic>;
       if (!mounted) return;
       await _controller.stop();
@@ -114,9 +126,11 @@ class _DemoCodesState extends State<_DemoCodes> {
         for (final c in codes)
           Card(
             child: ListTile(
-              leading: Icon(c.amount == null ? Icons.qr_code_2 : Icons.receipt_long),
+              leading: Icon(c.table != null ? Icons.table_restaurant_outlined : c.amount == null ? Icons.qr_code_2 : Icons.receipt_long),
               title: Text(c.merchantName),
-              subtitle: Text(c.amount == null ? s.t('demo.shopCode') : '${s.t('demo.request')} · ${Money.format(c.amount!, locale: s.lang)}'),
+              subtitle: Text(c.table != null
+                  ? tr(context, 'Table ${c.table} QR: order from the table', 'كود طاولة ${c.table}: اطلب من الطاولة')
+                  : c.amount == null ? s.t('demo.shopCode') : '${s.t('demo.request')} · ${Money.format(c.amount!, locale: s.lang)}'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => widget.onPick(c.qr),
             ),

@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:swntq_core/swntq_core.dart';
 
-import 'home.dart';
+import 'pos/shell.dart';
 import 'register.dart';
 
 void main() {
@@ -64,6 +64,6 @@ class _GateState extends State<_Gate> {
         _Stage.loading => const Scaffold(body: Center(child: CircularProgressIndicator())),
         _Stage.signIn => SignInFlow(api: widget.api, title: S.of(context).t('app.merchant'), onDone: _checkBusiness),
         _Stage.register => RegisterScreen(api: widget.api, onDone: () => setState(() => _stage = _Stage.ready)),
-        _Stage.ready => HomeScreen(api: widget.api, onSignedOut: () => setState(() => _stage = _Stage.signIn)),
+        _Stage.ready => PosShell(api: widget.api, onSignedOut: () => setState(() => _stage = _Stage.signIn)),
       };
 }

@@ -1,0 +1,188 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:swntq_core/swntq_core.dart';
+import 'package:uuid/uuid.dart';
+
+/// SWNTQ point-of-sale look: deep green brand with an amber accent, warm off-white surfaces.
+class PosColors {
+  static const brand = Color(0xFF0B6E4F);
+  static const brandDark = Color(0xFF07402F);
+  static const amber = Color(0xFFE0A100);
+  static const free = Color(0xFFE8F3EE);
+  static const busy = Color(0xFFFFF1CC);
+  static const ready = Color(0xFFD7F0FF);
+  static const danger = Color(0xFFB3261E);
+}
+
+String newId() => const Uuid().v4();
+
+String egp(BuildContext context, int piastres) => Money.format(piastres, locale: S.of(context).lang);
+
+bool isWide(BuildContext context) => MediaQuery.sizeOf(context).width >= 900;
+
+void toast(BuildContext context, String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+/// Runs [action]; when the server answers that a manager must approve, asks a manager for their PIN and runs it
+/// again with the approval. Returns the result, or null if cancelled or failed (the error is shown).
+Future<T?> withApproval<T>(BuildContext context, PosClient pos, Future<T> Function(Map<String, dynamic>? approval) action) async {
+  try {
+    return await action(null);
+  } on ApiException catch (e) {
+    if (e.code != 'approval_required' && e.code != 'role_required') {
+      if (context.mounted) showError(context, e);
+      return null;
+    }
+    if (!context.mounted) return null;
+    final approval = await askApproval(context, pos, e.message);
+    if (approval == null) return null;
+    try {
+      return await action(approval);
+    } catch (e2) {
+      if (context.mounted) showError(context, e2);
+      return null;
+    }
+  } catch (e) {
+    if (context.mounted) showError(context, e);
+    return null;
+  }
+}
+
+/// A manager picks their name and types their PIN on this device.
+Future<Map<String, dynamic>?> askApproval(BuildContext context, PosClient pos, String reason) async {
+  final staff = (await pos.api.get('/v1/pos/staff') as List).cast<Map<String, dynamic>>()
+      .where((s) => (s['role'] == 'MANAGER' || s['role'] == 'OWNER') && s['active'] == true && s['hasPin'] == true)
+      .toList();
+  if (!context.mounted) return null;
+  if (staff.isEmpty) {
+    toast(context, tr(context, 'No manager has a POS PIN yet. Set one in Back office > Staff.', 'لا يوجد مدير له رقم سري. أضفه من الإدارة > الموظفون.'));
+    return null;
+  }
+  Map<String, dynamic> chosen = staff.first;
+  final pin = TextEditingController();
+  return showDialog<Map<String, dynamic>>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) => AlertDialog(
+        icon: const Icon(Icons.verified_user_outlined),
+        title: Text(tr(ctx, 'Manager approval', 'موافقة المدير')),
+        content: SizedBox(
+          width: 360,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(reason),
+            const SizedBox(height: 16),
+            DropdownButtonFormField<Map<String, dynamic>>(
+              initialValue: chosen,
+              items: [for (final s in staff) DropdownMenuItem(value: s, child: Text('${s['name']} · ${roleName(ctx, s['role'] as String)}'))],
+              onChanged: (v) => set(() => chosen = v!),
+              decoration: InputDecoration(labelText: tr(ctx, 'Manager', 'المدير')),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: pin,
+              autofocus: true,
+              obscureText: true,
+              keyboardType: TextInputType.number,
+              maxLength: 6,
+              decoration: InputDecoration(labelText: tr(ctx, 'Manager PIN', 'الرقم السري للمدير')),
+              onSubmitted: (_) => Navigator.pop(ctx, {'staffId': chosen['id'], 'pin': pin.text}),
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr(ctx, 'Cancel', 'إلغاء'))),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(120, 44)),
+            onPressed: () => Navigator.pop(ctx, {'staffId': chosen['id'], 'pin': pin.text}),
+            child: Text(tr(ctx, 'Approve', 'موافقة')),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+String roleName(BuildContext c, String role) => switch (role) {
+      'OWNER' => tr(c, 'Owner', 'المالك'),
+      'MANAGER' => tr(c, 'Manager', 'مدير'),
+      'CASHIER' => tr(c, 'Cashier', 'كاشير'),
+      'WAITER' => tr(c, 'Waiter', 'ويتر'),
+      'KITCHEN' => tr(c, 'Kitchen', 'المطبخ'),
+      _ => role,
+    };
+
+String statusName(BuildContext c, String s) => switch (s) {
+      'DRAFT' => tr(c, 'Taking order', 'جاري الطلب'),
+      'PLACED' => tr(c, 'Awaiting payment', 'في انتظار الدفع'),
+      'SUBMITTED' => tr(c, 'New, accept it', 'جديد، اقبله'),
+      'OPEN' => tr(c, 'In progress', 'قيد التنفيذ'),
+      'PAID' => tr(c, 'Paid', 'مدفوع'),
+      'REJECTED' => tr(c, 'Rejected', 'مرفوض'),
+      'EXPIRED' => tr(c, 'Expired', 'انتهت المهلة'),
+      'CANCELLED' => tr(c, 'Cancelled', 'ملغي'),
+      'NEW' => tr(c, 'New', 'جديد'),
+      'PREPARING' => tr(c, 'Preparing', 'يُحضَّر'),
+      'READY' => tr(c, 'Ready', 'جاهز'),
+      'DONE' => tr(c, 'Served', 'تم التقديم'),
+      _ => s,
+    };
+
+/// Amount entry for cash: big digits, quick notes (EGP 50, 100, 200...).
+class AmountField extends StatelessWidget {
+  const AmountField({super.key, required this.controller, required this.label, this.onChanged, this.autofocus = false});
+  final TextEditingController controller;
+  final String label;
+  final ValueChanged<String>? onChanged;
+  final bool autofocus;
+  @override
+  Widget build(BuildContext context) => TextField(
+        controller: controller,
+        autofocus: autofocus,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        style: Theme.of(context).textTheme.headlineSmall,
+        decoration: InputDecoration(labelText: label, prefixText: 'EGP '),
+        onChanged: onChanged,
+      );
+}
+
+/// A section title with an optional trailing action.
+class SectionTitle extends StatelessWidget {
+  const SectionTitle(this.text, {super.key, this.trailing});
+  final String text;
+  final Widget? trailing;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        child: Row(children: [
+          Expanded(child: Text(text, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600))),
+          if (trailing != null) compactButtons(context, trailing!),
+        ]),
+      );
+}
+
+class EmptyState extends StatelessWidget {
+  const EmptyState({super.key, required this.icon, required this.text, this.action});
+  final IconData icon;
+  final String text;
+  final Widget? action;
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 56, color: Theme.of(context).colorScheme.outline),
+            const SizedBox(height: 12),
+            Text(text, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyLarge),
+            if (action != null) ...[const SizedBox(height: 16), action!],
+          ]),
+        ),
+      );
+}
+
+int? parseEgp(String s) => Money.parse(s);
+
+/// The app theme makes filled buttons full width (good on phone forms). Inside a row they must size to their label.
+Widget compactButtons(BuildContext context, Widget child) => Theme(
+      data: Theme.of(context).copyWith(
+        filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: const Size(64, 44))),
+      ),
+      child: child,
+    );
