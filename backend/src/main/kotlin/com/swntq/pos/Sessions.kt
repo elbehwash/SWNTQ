@@ -41,6 +41,9 @@ data class SessionReport(
     val moves: List<Map<String, Any?>>,
     val topProducts: List<Map<String, Any?>>,
     val voids: Int,
+    /** Store credit spent on sales and issued on returns (exchanges): no cash moves for either. */
+    val creditSales: Long = 0,
+    val creditRefunds: Long = 0,
 )
 
 data class OpenSessionBody(val openingCash: Long)
@@ -174,6 +177,8 @@ class SessionService(
             sum("SELECT COALESCE(SUM(amount), 0) FROM pos_refund WHERE session_id = ? AND method = 'CASH'"),
             sum("SELECT COALESCE(SUM(amount), 0) FROM pos_refund WHERE session_id = ? AND method = 'SWNTQ'"),
             cashIn, cashOut, s.expectedCash ?: expectedCash(id), moves, top, voids,
+            sum("SELECT COALESCE(SUM(amount), 0) FROM pos_payment WHERE session_id = ? AND method = 'CREDIT'"),
+            sum("SELECT COALESCE(SUM(r.amount), 0) FROM pos_refund r WHERE r.method = 'CREDIT' AND r.order_id IN (SELECT id FROM pos_order WHERE session_id = ?)"),
         )
     }
 

@@ -5,6 +5,7 @@ package com.swntq.pos
  * to show totals while offline; the server's result is the one that counts.
  *
  *  line total     = unit price x qty - line discount (rounded half up)
+ *                   sold by weight (unit KG): qty is grams and the price is per kg, so gross = price x grams / 1000 (rounded half up)
  *  subtotal       = sum of line totals
  *  order discount = subtotal x discount % (rounded half up)
  *  service charge = (subtotal - order discount) x service % for dine-in only
@@ -14,8 +15,8 @@ package com.swntq.pos
 object Pricing {
     fun pct(amount: Long, bps: Int): Long = if (bps == 0) 0 else Math.floorDiv(amount * bps + 5_000, 10_000L)
 
-    fun lineTotal(unitPrice: Long, qty: Int, discountBps: Int): Long {
-        val gross = unitPrice * qty
+    fun lineTotal(unitPrice: Long, qty: Int, discountBps: Int, unit: String = "EACH"): Long {
+        val gross = if (unit == "KG") Math.floorDiv(unitPrice * qty + 500, 1000L) else unitPrice * qty
         return gross - pct(gross, discountBps)
     }
 

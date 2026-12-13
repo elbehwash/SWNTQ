@@ -31,6 +31,13 @@ data class PosSettings(
     val receiptHeader: String? = null,
     val receiptFooter: String? = null,
     val taxRegistrationNo: String? = null,
+    /** RESTAURANT, CAFE, GROCERY, PHARMACY, RETAIL, SERVICES or OTHER: picks the register layout and the sample catalog. */
+    val businessType: String = "RESTAURANT",
+    val useTables: Boolean = true,
+    val useKitchen: Boolean = true,
+    val useAppointments: Boolean = false,
+    val slotMinutes: Int = 30,
+    val expiryWarnDays: Int = 60,
 ) {
     /** SYS-04: the business day starts at [dayStartHour] Cairo time, so a sale at 01:30 counts for the day before. */
     fun businessDate(at: Instant): LocalDate = ZonedDateTime.ofInstant(at, CAIRO).minusHours(dayStartHour.toLong()).toLocalDate()
@@ -53,7 +60,11 @@ data class PosSettings(
 
 // ---------------------------------------------------------------------------------------------- menu
 
-data class OptionChoice(val id: String, val name: String, val price: Long = 0)
+/** [units]: stock units one of these takes (pharmacy: a box = 3 strips). */
+data class OptionChoice(val id: String, val name: String, val price: Long = 0, val units: Int = 1)
+
+/** Stock and barcode of one combination of variant choices (retail: size M, colour black). [key] is [Product.variantKey]. */
+data class VariantStock(val key: String, val barcode: String? = null, val stock: Int? = null)
 /** A variant group (min 1, max 1: e.g. size) or a modifier group (min 0, max n: e.g. extras). */
 data class OptionGroup(val id: String, val name: String, val min: Int = 0, val max: Int = 1, val options: List<OptionChoice> = emptyList())
 
@@ -63,7 +74,21 @@ data class Product(
     val id: UUID, val categoryId: UUID?, val name: String, val description: String?, val price: Long,
     val sku: String?, val barcode: String?, val imageUrl: String?, val options: List<OptionGroup>, val station: String,
     val available: Boolean, val online: Boolean, val trackStock: Boolean, val stockQty: Int?, val sort: Int, val archived: Boolean,
-)
+    val kind: String = "GOOD", val unit: String = "EACH", val variants: List<VariantStock> = emptyList(), val trackBatches: Boolean = false,
+    val needsPrescription: Boolean = false, val reorderLevel: Int? = null, val durationMinutes: Int? = null,
+) {
+    /** Groups that make a variant (exactly one choice): size, colour, box or strip. */
+    val variantGroups: List<OptionGroup> get() = options.filter { it.min == 1 && it.max == 1 }
+
+    /** Whether stock is kept per variant combination instead of for the product. */
+    val stockByVariant: Boolean get() = trackStock && variants.isNotEmpty()
+
+    companion object {
+        /** "size:m,colour:black": the variant choices in the product's group order. */
+        fun variantKey(groups: List<OptionGroup>, chosen: List<ChosenOption>): String =
+            groups.mapNotNull { g -> chosen.firstOrNull { it.group == g.id }?.let { "${g.id}:${it.option}" } }.joinToString(",")
+    }
+}
 
 data class CategoryBody(val name: String, val color: String? = null, val sort: Int = 0, val active: Boolean = true)
 data class ProductBody(
@@ -71,6 +96,8 @@ data class ProductBody(
     val sku: String? = null, val barcode: String? = null, val imageUrl: String? = null, val options: List<OptionGroup> = emptyList(),
     val station: String = "KITCHEN", val available: Boolean = true, val online: Boolean = true,
     val trackStock: Boolean = false, val stockQty: Int? = null, val sort: Int = 0, val archived: Boolean = false,
+    val kind: String = "GOOD", val unit: String = "EACH", val variants: List<VariantStock> = emptyList(), val trackBatches: Boolean = false,
+    val needsPrescription: Boolean = false, val reorderLevel: Int? = null, val durationMinutes: Int? = null,
 )
 
 data class Menu(val categories: List<Category>, val products: List<Product>)
@@ -96,7 +123,8 @@ class CatalogService(private val jdbc: JdbcClient, private val json: ObjectMappe
     fun settings(merchantId: UUID): PosSettings =
         jdbc.sql(
             """SELECT prices_include_tax, tax_bps, service_bps, discount_approval_bps, day_start_hour, online_ordering,
-                      accept_minutes, opening_hours::text, receipt_header, receipt_footer, tax_registration_no
+                      accept_minutes, opening_hours::text, receipt_header, receipt_footer, tax_registration_no,
+                      business_type, use_tables, use_kitchen, use_appointments, slot_minutes, expiry_warn_days
                FROM pos_settings WHERE merchant_id = ?""",
         ).param(merchantId).query { rs, _ ->
             @Suppress("UNCHECKED_CAST")
@@ -104,13 +132,15 @@ class CatalogService(private val jdbc: JdbcClient, private val json: ObjectMappe
                 rs.getBoolean(1), rs.getInt(2), rs.getInt(3), rs.getInt(4), rs.getInt(5), rs.getBoolean(6), rs.getInt(7),
                 json.readValue(rs.getString(8), Map::class.java) as Map<String, List<String>>,
                 rs.getString(9), rs.getString(10), rs.getString(11),
+                rs.getString(12), rs.getBoolean(13), rs.getBoolean(14), rs.getBoolean(15), rs.getInt(16), rs.getInt(17),
             )
         }.optional().orElse(PosSettings())
 
     @Transactional
     fun saveSettings(actor: PosActor, s: PosSettings): PosSettings {
         access.require(actor, StaffRole.MANAGER)
-        if (s.taxBps !in 0..5000 || s.serviceBps !in 0..3000 || s.dayStartHour !in 0..12 || s.acceptMinutes !in 1..60 || s.discountApprovalBps !in 0..10000) {
+        if (s.taxBps !in 0..5000 || s.serviceBps !in 0..3000 || s.dayStartHour !in 0..12 || s.acceptMinutes !in 1..60 || s.discountApprovalBps !in 0..10000 ||
+            s.businessType !in BUSINESS_TYPES || s.slotMinutes !in setOf(10, 15, 20, 30, 60) || s.expiryWarnDays !in 1..365) {
             throw BadRequest("invalid_settings", "A setting is out of range")
         }
         for ((day, h) in s.openingHours) {
@@ -121,14 +151,16 @@ class CatalogService(private val jdbc: JdbcClient, private val json: ObjectMappe
         jdbc.sql(
             """UPDATE pos_settings SET prices_include_tax = ?, tax_bps = ?, service_bps = ?, discount_approval_bps = ?,
                day_start_hour = ?, online_ordering = ?, accept_minutes = ?, opening_hours = CAST(? AS jsonb),
-               receipt_header = ?, receipt_footer = ?, tax_registration_no = ?, updated_at = now() WHERE merchant_id = ?""",
+               receipt_header = ?, receipt_footer = ?, tax_registration_no = ?, business_type = ?, use_tables = ?, use_kitchen = ?,
+               use_appointments = ?, slot_minutes = ?, expiry_warn_days = ?, updated_at = now() WHERE merchant_id = ?""",
         ).args(
             s.pricesIncludeTax, s.taxBps, s.serviceBps, s.discountApprovalBps, s.dayStartHour, s.onlineOrdering, s.acceptMinutes,
             json.writeValueAsString(s.openingHours), s.receiptHeader?.take(300), s.receiptFooter?.take(300), s.taxRegistrationNo?.take(40),
+            s.businessType, s.useTables, s.useKitchen, s.useAppointments, s.slotMinutes, s.expiryWarnDays,
             actor.merchantId,
         ).update()
         audit.log(actor, "SETTINGS_CHANGED", "settings", null, mapOf("taxBps" to s.taxBps, "serviceBps" to s.serviceBps,
-            "pricesIncludeTax" to s.pricesIncludeTax, "onlineOrdering" to s.onlineOrdering))
+            "pricesIncludeTax" to s.pricesIncludeTax, "onlineOrdering" to s.onlineOrdering, "businessType" to s.businessType))
         return settings(actor.merchantId)
     }
 
@@ -141,7 +173,7 @@ class CatalogService(private val jdbc: JdbcClient, private val json: ObjectMappe
             }.list().filter { !onlineOnly || it.active }
         val products = jdbc.sql("$PRODUCT_COLS WHERE merchant_id = ? ORDER BY sort, name").param(merchantId)
             .query { rs, _ -> mapProduct(rs) }.list()
-            .filter { (includeArchived || !it.archived) && (!onlineOnly || it.online) }
+            .filter { (includeArchived || !it.archived) && (!onlineOnly || (it.online && !it.needsPrescription)) }
         return Menu(cats, products)
     }
 
@@ -171,20 +203,29 @@ class CatalogService(private val jdbc: JdbcClient, private val json: ObjectMappe
         val pid = id ?: UUID.randomUUID()
         jdbc.sql(
             """INSERT INTO pos_product (id, merchant_id, category_id, name, description, price, sku, barcode, image_url, options,
-                   station, available, online, track_stock, stock_qty, sort, archived)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, ?)
+                   station, available, online, track_stock, stock_qty, sort, archived, kind, unit, variants, track_batches,
+                   needs_prescription, reorder_level, duration_minutes)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?)
                ON CONFLICT (id) DO UPDATE SET category_id = EXCLUDED.category_id, name = EXCLUDED.name,
                    description = EXCLUDED.description, price = EXCLUDED.price, sku = EXCLUDED.sku, barcode = EXCLUDED.barcode,
                    image_url = EXCLUDED.image_url, options = EXCLUDED.options, station = EXCLUDED.station,
                    available = EXCLUDED.available, online = EXCLUDED.online, track_stock = EXCLUDED.track_stock,
-                   stock_qty = EXCLUDED.stock_qty, sort = EXCLUDED.sort, archived = EXCLUDED.archived, updated_at = now()""",
+                   stock_qty = EXCLUDED.stock_qty, sort = EXCLUDED.sort, archived = EXCLUDED.archived, kind = EXCLUDED.kind,
+                   unit = EXCLUDED.unit, variants = EXCLUDED.variants, track_batches = EXCLUDED.track_batches,
+                   needs_prescription = EXCLUDED.needs_prescription, reorder_level = EXCLUDED.reorder_level,
+                   duration_minutes = EXCLUDED.duration_minutes, updated_at = now()
+               WHERE pos_product.merchant_id = EXCLUDED.merchant_id""",
         ).args(
-            pid, actor.merchantId, b.categoryId, b.name.trim(), b.description, b.price, b.sku, b.barcode, b.imageUrl,
-            json.writeValueAsString(b.options), b.station, b.available, b.online, b.trackStock, b.stockQty, b.sort, b.archived,
+            pid, actor.merchantId, b.categoryId, b.name.trim(), b.description, b.price, b.sku, b.barcode?.trim()?.ifEmpty { null }, b.imageUrl,
+            json.writeValueAsString(b.options), b.station, b.available, b.online, b.trackStock,
+            // Stock of batch-tracked products is the sum of their batches: it changes by receiving, not by editing the product.
+            if (b.trackBatches) before?.stockQty ?: 0 else b.stockQty, b.sort, b.archived,
+            b.kind, b.unit, json.writeValueAsString(b.variants), b.trackBatches, b.needsPrescription, b.reorderLevel, b.durationMinutes,
         ).update()
         val data = mutableMapOf<String, Any?>("name" to b.name.trim(), "price" to b.price)
         if (before != null && before.price != b.price) data["oldPrice"] = before.price
         if (before != null && before.archived != b.archived) data["archived"] = b.archived
+        if (before != null && before.trackStock && !b.trackBatches && before.stockQty != b.stockQty) data["stock"] = b.stockQty
         audit.log(actor, if (id == null) "PRODUCT_ADDED" else "PRODUCT_CHANGED", "product", pid.toString(), data)
         return product(actor.merchantId, pid)!!
     }
@@ -209,8 +250,42 @@ class CatalogService(private val jdbc: JdbcClient, private val json: ObjectMappe
             if (g.name.isBlank() || g.options.isEmpty() || g.options.size > 30) throw BadRequest("invalid_options", "Each option group needs a name and 1 to 30 choices")
             if (g.min < 0 || g.max < 1 || g.min > g.max || g.min > g.options.size) throw BadRequest("invalid_options", "Check the minimum and maximum of ${g.name}")
             if (g.options.map { it.id }.toSet().size != g.options.size) throw BadRequest("invalid_options", "Choice ids in ${g.name} must be unique")
-            if (g.options.any { it.price < 0 || it.name.isBlank() }) throw BadRequest("invalid_options", "Check the choices of ${g.name}")
+            if (g.options.any { it.price < 0 || it.name.isBlank() || it.units !in 1..1000 }) throw BadRequest("invalid_options", "Check the choices of ${g.name}")
         }
+        if (b.kind !in setOf("GOOD", "SERVICE") || b.unit !in setOf("EACH", "KG")) throw BadRequest("invalid_kind", "Kind is GOOD or SERVICE; unit is EACH or KG")
+        if (b.kind == "SERVICE" && (b.durationMinutes ?: 0) !in 5..600) throw BadRequest("invalid_duration", "Enter how long the service takes, 5 to 600 minutes")
+        if (b.kind == "SERVICE" && (b.trackStock || b.unit == "KG")) throw BadRequest("invalid_kind", "A service has no stock and is not sold by weight")
+        if (b.unit == "KG" && b.options.any { g -> g.options.any { it.units != 1 } }) throw BadRequest("invalid_options", "Items sold by weight cannot have pack sizes")
+        if (b.stockQty != null && b.stockQty < 0 || b.reorderLevel != null && b.reorderLevel < 0) throw BadRequest("invalid_stock", "Stock cannot be negative")
+        if (b.trackBatches && (!b.trackStock || b.variants.isNotEmpty())) throw BadRequest("invalid_stock", "Batches need stock tracking and work per product, not per variant")
+        val barcodes = listOfNotNull(b.barcode?.trim()?.ifEmpty { null }) + b.variants.mapNotNull { it.barcode?.trim()?.ifEmpty { null } }
+        if (barcodes.toSet().size != barcodes.size) throw BadRequest("duplicate_barcode", "Each barcode can be used once")
+        if (barcodes.any { !Regex("^[0-9A-Za-z-]{4,40}$").matches(it) }) throw BadRequest("invalid_barcode", "A barcode is 4 to 40 letters or digits")
+        if (b.variants.isNotEmpty()) {
+            val groups = b.options.filter { it.min == 1 && it.max == 1 }
+            if (groups.isEmpty()) throw BadRequest("invalid_variants", "Add a variant group (one choice, like size) before variant stock")
+            val keys = b.variants.map { it.key }
+            if (keys.toSet().size != keys.size) throw BadRequest("invalid_variants", "Each variant appears once")
+            for (v in b.variants) {
+                val parts = v.key.split(",").map { it.substringBefore(":") to it.substringAfter(":") }
+                val ok = parts.size == groups.size && parts.zip(groups).all { (p, g) -> p.first == g.id && g.options.any { it.id == p.second } }
+                if (!ok) throw BadRequest("invalid_variants", "Variant ${v.key} does not match the variant groups")
+                if (v.stock != null && v.stock < 0) throw BadRequest("invalid_stock", "Stock cannot be negative")
+            }
+        }
+    }
+
+    /** Products whose barcode, or one of whose variants' barcodes, is [code]. */
+    fun byBarcode(merchantId: UUID, code: String): Pair<Product, VariantStock?>? {
+        val c = code.trim()
+        val direct = jdbc.sql("SELECT id FROM pos_product WHERE merchant_id = ? AND barcode = ? AND NOT archived LIMIT 1").args(merchantId, c)
+            .query(UUID::class.java).optional().orElse(null)
+        if (direct != null) return product(merchantId, direct)!! to null
+        val id = jdbc.sql(
+            """SELECT id FROM pos_product WHERE merchant_id = ? AND NOT archived AND variants @> CAST(? AS jsonb) LIMIT 1""",
+        ).args(merchantId, json.writeValueAsString(listOf(mapOf("barcode" to c)))).query(UUID::class.java).optional().orElse(null) ?: return null
+        val p = product(merchantId, id)!!
+        return p to p.variants.first { it.barcode == c }
     }
 
     // ------------------------------------------------------------------ floors and tables
@@ -286,65 +361,22 @@ class CatalogService(private val jdbc: JdbcClient, private val json: ObjectMappe
                 )
             }.optional().orElse(null)
 
-    // ------------------------------------------------------------------ sample menu
-
-    /** Fills an empty shop with a sample restaurant menu and floor plan, so a new merchant sees how it works. */
-    @Transactional
-    fun loadSample(actor: PosActor): Menu {
-        access.require(actor, StaffRole.MANAGER)
-        val hasProducts = jdbc.sql("SELECT COUNT(*) FROM pos_product WHERE merchant_id = ?").param(actor.merchantId).query(Int::class.java).single()!! > 0
-        if (hasProducts) throw BadRequest("menu_not_empty", "The sample menu can only be loaded into an empty menu")
-        val size = OptionGroup("size", "Size", 1, 1, listOf(OptionChoice("r", "Regular"), OptionChoice("l", "Large", 1500)))
-        val extras = OptionGroup("extras", "Extras", 0, 3, listOf(OptionChoice("cheese", "Extra cheese", 1000), OptionChoice("egg", "Egg", 800), OptionChoice("jalapeno", "Jalapeño", 500)))
-        val sugar = OptionGroup("sugar", "Sugar", 1, 1, listOf(OptionChoice("none", "No sugar"), OptionChoice("med", "Medium"), OptionChoice("sweet", "Sweet")))
-        val sample = listOf(
-            Triple("Grills", "#E4572E", listOf(
-                ProductBody(name = "Mixed grill plate", price = 32000, options = listOf(extras.copy(options = extras.options.take(1)))),
-                ProductBody(name = "Chicken shish tawook", price = 21000, options = listOf(size)),
-                ProductBody(name = "Kofta sandwich", price = 9500, options = listOf(extras)),
-            )),
-            Triple("Egyptian classics", "#F3A712", listOf(
-                ProductBody(name = "Koshari", price = 6500, options = listOf(size)),
-                ProductBody(name = "Ful medames", price = 4000, options = listOf(extras)),
-                ProductBody(name = "Ta'ameya plate", price = 4500),
-                ProductBody(name = "Molokhia with rice", price = 11000),
-            )),
-            Triple("Drinks", "#29335C", listOf(
-                ProductBody(name = "Fresh mango juice", price = 6000, station = "BAR", options = listOf(size)),
-                ProductBody(name = "Turkish coffee", price = 3500, station = "BAR", options = listOf(sugar)),
-                ProductBody(name = "Mint tea", price = 2500, station = "BAR", options = listOf(sugar)),
-                ProductBody(name = "Mineral water", price = 1500, station = "NONE", trackStock = true, stockQty = 48),
-            )),
-            Triple("Desserts", "#669BBC", listOf(
-                ProductBody(name = "Om Ali", price = 7500),
-                ProductBody(name = "Basbousa", price = 5000),
-            )),
-        )
-        sample.forEachIndexed { ci, (name, color, products) ->
-            val cat = saveCategory(actor, null, CategoryBody(name, color, ci))
-            products.forEachIndexed { pi, p -> saveProduct(actor, null, p.copy(categoryId = cat.id, sort = pi)) }
-        }
-        if (floors(actor.merchantId, live = false).isEmpty()) {
-            val hall = saveFloor(actor, null, FloorBody("Main hall", 0))
-            val terrace = saveFloor(actor, null, FloorBody("Terrace", 1))
-            for (i in 1..8) saveTable(actor, null, TableBody(hall.id, "$i", if (i % 4 == 0) 6 else 4, if (i % 3 == 0) "ROUND" else "SQUARE", 80 + ((i - 1) % 4) * 230, 90 + ((i - 1) / 4) * 250))
-            for (i in 1..4) saveTable(actor, null, TableBody(terrace.id, "T$i", 2, "ROUND", 120 + (i - 1) * 220, 220))
-        }
-        return menu(actor.merchantId)
-    }
-
     private fun mapProduct(rs: java.sql.ResultSet): Product {
         val opts = json.readValue(rs.getString(10), Array<OptionGroup>::class.java).toList()
         return Product(
             rs.getObject(1, UUID::class.java), rs.getObject(2, UUID::class.java), rs.getString(3), rs.getString(4), rs.getLong(5),
             rs.getString(6), rs.getString(7), rs.getString(8), opts, rs.getString(9), rs.getBoolean(11), rs.getBoolean(12),
             rs.getBoolean(13), rs.getObject(14) as Int?, rs.getInt(15), rs.getBoolean(16),
+            rs.getString(17), rs.getString(18), json.readValue(rs.getString(19), Array<VariantStock>::class.java).toList(),
+            rs.getBoolean(20), rs.getBoolean(21), rs.getObject(22) as Int?, rs.getObject(23) as Int?,
         )
     }
 
     companion object {
+        val BUSINESS_TYPES = setOf("RESTAURANT", "CAFE", "GROCERY", "PHARMACY", "RETAIL", "SERVICES", "OTHER")
         private const val PRODUCT_COLS =
             """SELECT id, category_id, name, description, price, sku, barcode, image_url, station, options::text, available, online,
-                      track_stock, stock_qty, sort, archived FROM pos_product"""
+                      track_stock, stock_qty, sort, archived, kind, unit, variants::text, track_batches, needs_prescription,
+                      reorder_level, duration_minutes FROM pos_product"""
     }
 }

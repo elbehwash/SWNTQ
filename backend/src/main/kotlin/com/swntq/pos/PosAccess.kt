@@ -26,7 +26,8 @@ import javax.crypto.spec.SecretKeySpec
 /** Staff roles, lowest to highest. ID-07: what each may do is checked on the server, not only hidden in the app. */
 enum class StaffRole(val rank: Int) { KITCHEN(0), WAITER(1), CASHIER(2), MANAGER(3), OWNER(4) }
 
-data class Staff(val id: UUID, val merchantId: UUID, val name: String, val role: StaffRole, val active: Boolean, val hasPin: Boolean)
+/** [bookable]: takes appointments (services: the barber, the stylist). */
+data class Staff(val id: UUID, val merchantId: UUID, val name: String, val role: StaffRole, val active: Boolean, val hasPin: Boolean, val bookable: Boolean = false)
 
 /** Who is acting: the merchant account plus the staff member signed in on the device (the owner when nobody is). */
 data class PosActor(val merchant: Merchant, val staff: Staff) {
@@ -78,34 +79,35 @@ class PosAccess(
     // ------------------------------------------------------------------ staff
 
     fun list(merchantId: UUID): List<Staff> =
-        jdbc.sql("SELECT id, merchant_id, name, role, active, pin_hash FROM pos_staff WHERE merchant_id = ? ORDER BY role DESC, name")
+        jdbc.sql("SELECT id, merchant_id, name, role, active, pin_hash, bookable FROM pos_staff WHERE merchant_id = ? ORDER BY role DESC, name")
             .param(merchantId).query { rs, _ -> map(rs) }.list()
 
     fun staff(merchantId: UUID, id: UUID): Staff? =
-        jdbc.sql("SELECT id, merchant_id, name, role, active, pin_hash FROM pos_staff WHERE merchant_id = ? AND id = ?")
+        jdbc.sql("SELECT id, merchant_id, name, role, active, pin_hash, bookable FROM pos_staff WHERE merchant_id = ? AND id = ?")
             .args(merchantId, id).query { rs, _ -> map(rs) }.optional().orElse(null)
 
     fun owner(merchantId: UUID): Staff =
-        jdbc.sql("SELECT id, merchant_id, name, role, active, pin_hash FROM pos_staff WHERE merchant_id = ? AND role = 'OWNER' ORDER BY created_at LIMIT 1")
+        jdbc.sql("SELECT id, merchant_id, name, role, active, pin_hash, bookable FROM pos_staff WHERE merchant_id = ? AND role = 'OWNER' ORDER BY created_at LIMIT 1")
             .param(merchantId).query { rs, _ -> map(rs) }.single()
 
     @Transactional
-    fun create(actor: PosActor, name: String, role: StaffRole, pin: String): Staff {
+    fun create(actor: PosActor, name: String, role: StaffRole, pin: String?, bookable: Boolean = false): Staff {
         require(actor, StaffRole.MANAGER)
         if (role.rank >= StaffRole.MANAGER.rank && !actor.atLeast(StaffRole.OWNER)) {
             throw Forbidden("role_required", "Only the owner can add managers")
         }
         if (name.isBlank() || name.length > 80) throw BadRequest("invalid_name", "Enter a name up to 80 characters")
-        checkPin(pin)
+        // No PIN: the person can take bookings but cannot sign in on the POS until a manager sets one.
+        if (pin != null) checkPin(pin)
         val id = UUID.randomUUID()
-        jdbc.sql("INSERT INTO pos_staff (id, merchant_id, name, role, pin_hash) VALUES (?, ?, ?, ?, ?)")
-            .args(id, actor.merchantId, name.trim(), role.name, argon.encode(pin)).update()
-        audit.log(actor, "STAFF_ADDED", "staff", id.toString(), mapOf("name" to name.trim(), "role" to role.name))
+        jdbc.sql("INSERT INTO pos_staff (id, merchant_id, name, role, pin_hash, bookable) VALUES (?, ?, ?, ?, ?, ?)")
+            .args(id, actor.merchantId, name.trim(), role.name, pin?.let { argon.encode(it) } ?: "", bookable).update()
+        audit.log(actor, "STAFF_ADDED", "staff", id.toString(), mapOf("name" to name.trim(), "role" to role.name, "bookable" to bookable))
         return staff(actor.merchantId, id)!!
     }
 
     @Transactional
-    fun update(actor: PosActor, id: UUID, name: String?, role: StaffRole?, pin: String?, active: Boolean?): Staff {
+    fun update(actor: PosActor, id: UUID, name: String?, role: StaffRole?, pin: String?, active: Boolean?, bookable: Boolean? = null): Staff {
         val s = staff(actor.merchantId, id) ?: throw NotFound("Staff member")
         val self = s.id == actor.staff.id
         if (!self) require(actor, StaffRole.MANAGER)
@@ -120,10 +122,10 @@ class PosAccess(
         jdbc.sql(
             """UPDATE pos_staff SET name = COALESCE(?, name), role = COALESCE(?, role), active = COALESCE(?, active),
                pin_hash = COALESCE(?, pin_hash), pin_failed = CASE WHEN ? THEN 0 ELSE pin_failed END,
-               locked_until = CASE WHEN ? THEN NULL ELSE locked_until END WHERE id = ?""",
-        ).args(name?.trim(), role?.name, active, pin?.let { argon.encode(it) }, pin != null, pin != null, id).update()
+               locked_until = CASE WHEN ? THEN NULL ELSE locked_until END, bookable = COALESCE(?, bookable) WHERE id = ?""",
+        ).args(name?.trim(), role?.name, active, pin?.let { argon.encode(it) }, pin != null, pin != null, bookable, id).update()
         audit.log(actor, "STAFF_CHANGED", "staff", id.toString(),
-            mapOf("name" to name, "role" to role?.name, "active" to active, "pinChanged" to (pin != null)).filterValues { it != null })
+            mapOf("name" to name, "role" to role?.name, "active" to active, "pinChanged" to (pin != null), "bookable" to bookable).filterValues { it != null })
         return staff(actor.merchantId, id)!!
     }
 
@@ -179,7 +181,12 @@ class PosAccess(
 
     /** First POS use: an owner staff record (no PIN until set), settings and counters. */
     fun ensureSetup(m: Merchant) {
-        jdbc.sql("INSERT INTO pos_settings (merchant_id) VALUES (?) ON CONFLICT DO NOTHING").param(m.id).update()
+        // The business type chosen at sign-up sets up the register: tables for restaurants, a kitchen screen for food, a calendar for services.
+        val type = m.category.takeIf { it in CatalogService.BUSINESS_TYPES } ?: "OTHER"
+        jdbc.sql(
+            """INSERT INTO pos_settings (merchant_id, business_type, use_tables, use_kitchen, use_appointments) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT DO NOTHING""",
+        ).args(m.id, type, type == "RESTAURANT", type in setOf("RESTAURANT", "CAFE"), type == "SERVICES").update()
         val hasOwner = jdbc.sql("SELECT COUNT(*) FROM pos_staff WHERE merchant_id = ? AND role = 'OWNER'").param(m.id)
             .query(Int::class.java).single()!! > 0
         if (!hasOwner) {
@@ -190,7 +197,7 @@ class PosAccess(
 
     private fun map(rs: java.sql.ResultSet) = Staff(
         rs.getObject(1, UUID::class.java), rs.getObject(2, UUID::class.java), rs.getString(3),
-        StaffRole.valueOf(rs.getString(4)), rs.getBoolean(5), !rs.getString(6).isNullOrEmpty(),
+        StaffRole.valueOf(rs.getString(4)), rs.getBoolean(5), !rs.getString(6).isNullOrEmpty(), rs.getBoolean(7),
     )
 }
 

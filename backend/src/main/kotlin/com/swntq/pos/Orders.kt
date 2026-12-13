@@ -29,9 +29,10 @@ import java.util.UUID
 /** A chosen option: group id and choice id from the product's option groups. */
 data class ChosenOption(val group: String, val option: String)
 
+/** [qty]: pieces, or grams for products sold by weight. [rx]: the prescription reference, required for prescription items. */
 data class LineInput(
     val id: UUID, val productId: UUID, val qty: Int, val options: List<ChosenOption> = emptyList(),
-    val note: String? = null, val discountBps: Int = 0,
+    val note: String? = null, val discountBps: Int = 0, val rx: String? = null,
 )
 
 /** The whole order as the device has it. The server prices it from the menu (SYS-01: devices may create orders offline). */
@@ -45,14 +46,18 @@ data class OrderInput(
 data class OrderLine(
     val id: UUID, val productId: UUID, val name: String, val qty: Int, val unitPrice: Long, val options: List<Map<String, Any?>>,
     val note: String?, val discountBps: Int, val total: Long, val sentQty: Int, val refundedQty: Int, val station: String,
-    val voided: Boolean, val voidReason: String?,
+    val voided: Boolean, val voidReason: String?, val unit: String = "EACH", val rxRef: String? = null,
 )
 
 data class OrderPayment(
     val id: UUID, val method: String, val amount: Long, val tendered: Long?, val change: Long?, val staffName: String?, val at: Instant,
 )
 
-data class OrderRefund(val id: UUID, val creditNoteNo: Long, val method: String, val amount: Long, val reason: String, val staffName: String?, val at: Instant)
+data class OrderRefund(
+    val id: UUID, val creditNoteNo: Long, val method: String, val amount: Long, val reason: String, val staffName: String?, val at: Instant,
+    /** For a refund to store credit: the code the customer spends later. */
+    val creditCode: String? = null,
+)
 
 data class KitchenTicketView(
     val id: UUID, val orderId: UUID, val orderNumber: Int, val seq: Int, val station: String, val status: String,
@@ -74,7 +79,9 @@ data class CashPaymentBody(val id: UUID, val amount: Long, val tendered: Long? =
 data class QrBody(val amount: Long? = null)
 data class SplitBody(val newOrderId: UUID, val lines: List<Map<String, Any>>)
 data class RefundLine(val lineId: UUID, val qty: Int)
+/** [method]: CASH, SWNTQ (back to the customer's wallet) or CREDIT (store credit for an exchange). */
 data class RefundBody(val id: UUID, val lines: List<RefundLine> = emptyList(), val amount: Long? = null, val method: String = "CASH", val reason: String, val approval: Approval? = null)
+data class CreditPaymentBody(val id: UUID, val code: String, val amount: Long? = null)
 data class ReasonBody(val reason: String? = null, val approval: Approval? = null)
 data class TransferBody(val tableId: UUID)
 
@@ -86,6 +93,7 @@ class OrderService(
     private val jdbc: JdbcClient,
     private val json: ObjectMapper,
     private val catalog: CatalogService,
+    private val stock: StockService,
     private val access: PosAccess,
     private val audit: PosAudit,
     private val sessions: SessionService,
@@ -125,13 +133,14 @@ class OrderService(
         }.optional().orElse(null) ?: return null
         val lines = jdbc.sql(
             """SELECT id, product_id, name, qty, unit_price, options::text, note, discount_bps, total, sent_qty, refunded_qty, station,
-                      voided, void_reason FROM pos_order_line WHERE order_id = ? ORDER BY sort, id""",
+                      voided, void_reason, unit, rx_ref FROM pos_order_line WHERE order_id = ? ORDER BY sort, id""",
         ).param(id).query { rs, _ ->
             @Suppress("UNCHECKED_CAST")
             OrderLine(
                 rs.getObject(1, UUID::class.java), rs.getObject(2, UUID::class.java), rs.getString(3), rs.getInt(4), rs.getLong(5),
                 json.readValue(rs.getString(6), List::class.java) as List<Map<String, Any?>>, rs.getString(7), rs.getInt(8),
                 rs.getLong(9), rs.getInt(10), rs.getInt(11), rs.getString(12), rs.getBoolean(13), rs.getString(14),
+                rs.getString(15), rs.getString(16),
             )
         }.list()
         val payments = jdbc.sql(
@@ -142,11 +151,11 @@ class OrderService(
                 rs.getString(6), rs.getTimestamp(7).toInstant())
         }.list()
         val refundRows = jdbc.sql(
-            """SELECT r.id, r.credit_note_no, r.method, r.amount, r.reason, s.name, r.created_at FROM pos_refund r
-               LEFT JOIN pos_staff s ON s.id = r.staff_id WHERE r.order_id = ? ORDER BY r.created_at""",
+            """SELECT r.id, r.credit_note_no, r.method, r.amount, r.reason, s.name, r.created_at, c.code FROM pos_refund r
+               LEFT JOIN pos_staff s ON s.id = r.staff_id LEFT JOIN pos_credit c ON c.id = r.credit_id WHERE r.order_id = ? ORDER BY r.created_at""",
         ).param(id).query { rs, _ ->
             OrderRefund(rs.getObject(1, UUID::class.java), rs.getLong(2), rs.getString(3), rs.getLong(4), rs.getString(5), rs.getString(6),
-                rs.getTimestamp(7).toInstant())
+                rs.getTimestamp(7).toInstant(), rs.getString(8))
         }.list()
         val merchantName = merchants.find(UUID.fromString(head.merchantName!!))?.name
         return head.copy(lines = lines, payments = payments, refunds = refundRows, merchantName = merchantName)
@@ -231,28 +240,35 @@ class OrderService(
 
         input.lines.forEachIndexed { index, l ->
             val product = catalog.product(actor.merchantId, l.productId) ?: throw NotFound("Product")
-            if (l.qty !in 1..999) throw BadRequest("invalid_qty", "Quantity must be 1 to 999")
-            val (unitPrice, opts, label) = price(product, l.options)
+            checkQty(product, l.qty, online = false)
+            val priced = price(product, l.options)
             val prev = old[l.id]
             if (prev != null && prev.productId != l.productId) throw BadRequest("line_product_changed", "A line cannot change its product")
             val added = l.qty - (prev?.qty ?: 0)
             if (added > 0 && (!product.available || product.archived)) throw Unprocessable("product_unavailable", "${product.name} is sold out")
-            if (product.trackStock && added > 0 && (product.stockQty ?: 0) < reservedQty(product.id, orderId) + l.qty) {
-                throw Unprocessable("out_of_stock", "Not enough ${product.name} in stock")
+            if (added > 0) stock.check(product, priced.stockKey, l.qty * priced.stockUnits, orderId)
+            val rx = l.rx?.trim()?.take(120)?.ifEmpty { null } ?: prev?.rxRef
+            if (product.needsPrescription && rx == null) {
+                throw Unprocessable("prescription_required", "${product.name} needs a prescription: enter the prescription number or doctor")
             }
-            val total = Pricing.lineTotal(unitPrice, l.qty, l.discountBps)
+            val total = Pricing.lineTotal(priced.unitPrice, l.qty, l.discountBps, product.unit)
             val sent = minOf(prev?.sentQty ?: 0, l.qty)
             jdbc.sql(
-                """INSERT INTO pos_order_line (id, order_id, product_id, name, qty, unit_price, options, note, discount_bps, total, sent_qty, station, sort)
-                   VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, ?)
+                """INSERT INTO pos_order_line (id, order_id, product_id, name, qty, unit_price, options, note, discount_bps, total, sent_qty, station, sort,
+                       unit, stock_key, stock_units, rx_ref)
+                   VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT (id) DO UPDATE SET qty = EXCLUDED.qty, unit_price = EXCLUDED.unit_price, options = EXCLUDED.options,
                        name = EXCLUDED.name, note = EXCLUDED.note, discount_bps = EXCLUDED.discount_bps, total = EXCLUDED.total,
-                       sent_qty = EXCLUDED.sent_qty, sort = EXCLUDED.sort
+                       sent_qty = EXCLUDED.sent_qty, sort = EXCLUDED.sort, stock_key = EXCLUDED.stock_key, stock_units = EXCLUDED.stock_units,
+                       rx_ref = EXCLUDED.rx_ref
                    WHERE pos_order_line.order_id = EXCLUDED.order_id AND NOT pos_order_line.voided""",
-            ).args(l.id, orderId, product.id, label, l.qty, unitPrice, json.writeValueAsString(opts), l.note?.take(200), l.discountBps,
-                total, sent, product.station, index).update()
+            ).args(l.id, orderId, product.id, priced.label, l.qty, priced.unitPrice, json.writeValueAsString(priced.snapshot), l.note?.take(200), l.discountBps,
+                total, sent, product.station, index, product.unit, priced.stockKey, priced.stockUnits, rx).update()
+            if (product.needsPrescription && prev?.rxRef != rx) {
+                audit.log(actor, "PRESCRIPTION_ITEM", "order", orderId.toString(), mapOf("product" to product.name, "rx" to rx))
+            }
             if (prev != null && prev.discountBps != l.discountBps) {
-                audit.log(actor, "LINE_DISCOUNT", "order", orderId.toString(), mapOf("product" to label, "bps" to l.discountBps, "approvedBy" to approver?.name))
+                audit.log(actor, "LINE_DISCOUNT", "order", orderId.toString(), mapOf("product" to priced.label, "bps" to l.discountBps, "approvedBy" to approver?.name))
             }
         }
         if (voids.isNotEmpty()) ticketFor(actor.merchantId, orderId, voids.map { Triple(it.first.id, -it.second, it.third) })
@@ -329,11 +345,13 @@ class OrderService(
                 jdbc.sql("UPDATE pos_order_line SET order_id = ? WHERE id = ?").args(b.newOrderId, lineId).update()
             } else {
                 jdbc.sql("UPDATE pos_order_line SET qty = qty - ?, sent_qty = sent_qty - ?, total = ? WHERE id = ?")
-                    .args(qty, sentMoved, Pricing.lineTotal(l.unitPrice, l.qty - qty, l.discountBps), lineId).update()
+                    .args(qty, sentMoved, Pricing.lineTotal(l.unitPrice, l.qty - qty, l.discountBps, l.unit), lineId).update()
                 jdbc.sql(
-                    """INSERT INTO pos_order_line (id, order_id, product_id, name, qty, unit_price, options, note, discount_bps, total, sent_qty, station, sort)
-                       SELECT ?, ?, product_id, name, ?, unit_price, options, note, discount_bps, ?, ?, station, sort FROM pos_order_line WHERE id = ?""",
-                ).args(UUID.randomUUID(), b.newOrderId, qty, Pricing.lineTotal(l.unitPrice, qty, l.discountBps), sentMoved, lineId).update()
+                    """INSERT INTO pos_order_line (id, order_id, product_id, name, qty, unit_price, options, note, discount_bps, total, sent_qty, station, sort,
+                           unit, stock_key, stock_units, rx_ref)
+                       SELECT ?, ?, product_id, name, ?, unit_price, options, note, discount_bps, ?, ?, station, sort, unit, stock_key, stock_units, rx_ref
+                       FROM pos_order_line WHERE id = ?""",
+                ).args(UUID.randomUUID(), b.newOrderId, qty, Pricing.lineTotal(l.unitPrice, qty, l.discountBps, l.unit), sentMoved, lineId).update()
             }
         }
         recompute(actor.merchantId, id, settings)
@@ -382,6 +400,45 @@ class OrderService(
         audit.log(actor, "PAYMENT_CASH", "order", id.toString(), mapOf("amount" to b.amount, "tendered" to tendered, "session" to session.number))
         finalizeIfPaid(actor.merchantId, id, session.id, actor)
         return get(actor.merchantId, id)
+    }
+
+    /** Pays with store credit (from an earlier refund): the exchange half of a return. Retrying with the same id pays once. */
+    @Transactional
+    fun payCredit(actor: PosActor, id: UUID, b: CreditPaymentBody): Order {
+        val o = lock(actor.merchantId, id) ?: throw NotFound("Order")
+        val existing = jdbc.sql("SELECT order_id FROM pos_payment WHERE id = ?").param(b.id).query(UUID::class.java).optional().orElse(null)
+        if (existing != null) { if (existing != id) throw Conflict("payment_exists", "That payment id is used"); return get(actor.merchantId, id) }
+        if (o.status !in setOf("DRAFT", "OPEN")) throw Conflict("order_closed", "This order is ${o.status.lowercase()}")
+        if (o.lines.none { !it.voided }) throw BadRequest("order_empty", "Add items first")
+        val session = sessions.requireOpen(actor)
+        val credit = jdbc.sql("SELECT id, balance FROM pos_credit WHERE merchant_id = ? AND code = ? FOR UPDATE")
+            .args(actor.merchantId, b.code.trim().uppercase()).query { rs, _ -> rs.getObject(1, UUID::class.java) to rs.getLong(2) }
+            .optional().orElseThrow { NotFound("Store credit") }
+        val due = o.total - o.paid
+        val amount = b.amount ?: minOf(due, credit.second)
+        if (credit.second == 0L) throw Unprocessable("credit_used", "This store credit is used up")
+        if (amount <= 0 || amount > due || amount > credit.second) throw BadRequest("invalid_amount", "Use up to the credit balance and the amount due")
+        jdbc.sql("UPDATE pos_credit SET balance = balance - ? WHERE id = ?").args(amount, credit.first).update()
+        jdbc.sql(
+            """INSERT INTO pos_payment (id, order_id, merchant_id, method, amount, session_id, staff_id, credit_id)
+               VALUES (?, ?, ?, 'CREDIT', ?, ?, ?, ?)""",
+        ).args(b.id, id, actor.merchantId, amount, session.id, actor.staff.id, credit.first).update()
+        jdbc.sql("UPDATE pos_order SET paid = paid + ?, session_id = COALESCE(session_id, ?), version = version + 1 WHERE id = ?")
+            .args(amount, session.id, id).update()
+        audit.log(actor, "PAYMENT_CREDIT", "order", id.toString(), mapOf("amount" to amount, "credit" to b.code.trim().uppercase()))
+        finalizeIfPaid(actor.merchantId, id, session.id, actor)
+        return get(actor.merchantId, id)
+    }
+
+    fun credit(merchantId: UUID, code: String): Map<String, Any?> =
+        jdbc.sql("SELECT code, amount, balance, created_at FROM pos_credit WHERE merchant_id = ? AND code = ?").args(merchantId, code.trim().uppercase())
+            .query { rs, _ -> mapOf("code" to rs.getString(1), "amount" to rs.getLong(2), "balance" to rs.getLong(3), "createdAt" to rs.getTimestamp(4).toInstant()) }
+            .optional().orElseThrow { NotFound("Store credit") }
+
+    private fun newCreditCode(): String {
+        val alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+        val r = java.security.SecureRandom()
+        return "CR-" + (1..8).map { alphabet[r.nextInt(alphabet.length)] }.joinToString("")
     }
 
     /**
@@ -451,7 +508,7 @@ class OrderService(
         jdbc.sql("UPDATE pos_order_line SET sent_qty = qty WHERE order_id = ? AND NOT voided").param(id).update()
         jdbc.sql("UPDATE pos_order SET status = 'PAID', receipt_no = ?, business_date = ?, paid_at = ?, version = version + 1 WHERE id = ?")
             .args(receipt, Date.valueOf(businessDate), Timestamp.from(now), id).update()
-        consumeStock(id)
+        stock.consume(merchantId, id, actor?.staff?.id)
         audit.log(actor, "ORDER_PAID", "order", id.toString(), mapOf("receipt" to receipt, "total" to o.total), merchantId)
         notice(merchantId, "tables", mapOf("orderId" to id))
     }
@@ -469,7 +526,7 @@ class OrderService(
         if (dup != null) { if (dup != id) throw Conflict("refund_exists", "That refund id is used"); return get(actor.merchantId, id) }
         if (o.status != "PAID") throw Conflict("order_not_paid", "Only paid orders can be refunded")
         if (b.reason.isBlank()) throw BadRequest("reason_required", "Enter the reason for the refund")
-        if (b.method !in setOf("CASH", "SWNTQ")) throw BadRequest("invalid_method", "Refund by CASH or SWNTQ")
+        if (b.method !in setOf("CASH", "SWNTQ", "CREDIT")) throw BadRequest("invalid_method", "Refund by CASH, SWNTQ or CREDIT")
         val approver = access.approve(actor, StaffRole.MANAGER, b.approval, "a refund")
         val byId = o.lines.associateBy { it.id }
         // Value of the chosen items, with the order's discount, service and tax applied in proportion.
@@ -477,7 +534,7 @@ class OrderService(
         val lineData = b.lines.map { rl ->
             val l = byId[rl.lineId] ?: throw NotFound("Line")
             if (l.voided || rl.qty < 1 || rl.qty > l.qty - l.refundedQty) throw BadRequest("invalid_qty", "Cannot refund ${rl.qty} of ${l.name}")
-            val value = if (o.subtotal == 0L) 0 else Math.floorDiv(Pricing.lineTotal(l.unitPrice, rl.qty, l.discountBps) * o.total + o.subtotal / 2, o.subtotal)
+            val value = if (o.subtotal == 0L) 0 else Math.floorDiv(Pricing.lineTotal(l.unitPrice, rl.qty, l.discountBps, l.unit) * o.total + o.subtotal / 2, o.subtotal)
             amount += value
             mapOf("lineId" to l.id.toString(), "name" to l.name, "qty" to rl.qty, "amount" to value)
         }
@@ -487,7 +544,13 @@ class OrderService(
         if (amount <= 0) throw Unprocessable("refund_too_large", "Nothing left to refund on this order")
 
         var sessionId: UUID? = null
-        if (b.method == "CASH") {
+        var creditId: UUID? = null
+        if (b.method == "CREDIT") {
+            // Store credit for an exchange: a code the customer spends on the next sale. Nothing leaves the drawer.
+            creditId = UUID.randomUUID()
+            jdbc.sql("INSERT INTO pos_credit (id, merchant_id, code, amount, balance, order_id) VALUES (?, ?, ?, ?, ?, ?)")
+                .args(creditId, actor.merchantId, newCreditCode(), amount, amount, id).update()
+        } else if (b.method == "CASH") {
             val s = sessions.requireOpen(actor)
             sessionId = s.id
             if (sessions.expectedCash(s.id) < amount) throw Unprocessable("drawer_short", "There is not enough cash in the drawer")
@@ -507,16 +570,14 @@ class OrderService(
         }
         val note = nextCounter(actor.merchantId, "CREDIT_NOTE")
         jdbc.sql(
-            """INSERT INTO pos_refund (id, order_id, merchant_id, credit_note_no, method, amount, lines, reason, session_id, staff_id, approved_by)
-               VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?)""",
+            """INSERT INTO pos_refund (id, order_id, merchant_id, credit_note_no, method, amount, lines, reason, session_id, staff_id, approved_by, credit_id)
+               VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?)""",
         ).args(b.id, id, actor.merchantId, note, b.method, amount, json.writeValueAsString(lineData), b.reason.take(200), sessionId,
-            actor.staff.id, approver.id).update()
+            actor.staff.id, approver.id, creditId).update()
         for (rl in b.lines) jdbc.sql("UPDATE pos_order_line SET refunded_qty = refunded_qty + ? WHERE id = ?").args(rl.qty, rl.lineId).update()
         jdbc.sql("UPDATE pos_order SET refunded = refunded + ?, version = version + 1 WHERE id = ?").args(amount, id).update()
         // Refunded stock goes back on the shelf.
-        for (rl in b.lines) {
-            jdbc.sql("UPDATE pos_product SET stock_qty = stock_qty + ? WHERE id = ? AND track_stock").args(rl.qty, byId.getValue(rl.lineId).productId).update()
-        }
+        for (rl in b.lines) stock.restore(actor.merchantId, rl.lineId, rl.qty, actor.staff.id)
         audit.log(actor, "REFUND", "order", id.toString(), mapOf("amount" to amount, "method" to b.method, "creditNote" to note,
             "reason" to b.reason, "approvedBy" to approver.name))
         return get(actor.merchantId, id)
@@ -543,16 +604,16 @@ class OrderService(
         input.lines.forEachIndexed { index, l ->
             val product = catalog.product(merchantId, l.productId)?.takeIf { it.online && !it.archived } ?: throw NotFound("Product")
             if (!product.available) throw Unprocessable("product_unavailable", "${product.name} is sold out")
-            if (l.qty !in 1..99) throw BadRequest("invalid_qty", "Quantity must be 1 to 99")
-            if (product.trackStock && (product.stockQty ?: 0) < reservedQty(product.id, id) + l.qty) {
-                throw Unprocessable("out_of_stock", "Not enough ${product.name} in stock")
-            }
-            val (unitPrice, opts, label) = price(product, l.options)
+            if (product.needsPrescription) throw Unprocessable("prescription_required", "${product.name} needs a prescription: buy it at the pharmacy")
+            if (product.kind == "SERVICE" && settings.useAppointments) throw Unprocessable("book_instead", "Book ${product.name} instead")
+            checkQty(product, l.qty, online = true)
+            val priced = price(product, l.options)
+            stock.check(product, priced.stockKey, l.qty * priced.stockUnits, id)
             jdbc.sql(
-                """INSERT INTO pos_order_line (id, order_id, product_id, name, qty, unit_price, options, note, total, station, sort)
-                   VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?)""",
-            ).args(UUID.randomUUID(), id, product.id, label, l.qty, unitPrice, json.writeValueAsString(opts), l.note?.take(200),
-                Pricing.lineTotal(unitPrice, l.qty, 0), product.station, index).update()
+                """INSERT INTO pos_order_line (id, order_id, product_id, name, qty, unit_price, options, note, total, station, sort, unit, stock_key, stock_units)
+                   VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, ?)""",
+            ).args(UUID.randomUUID(), id, product.id, priced.label, l.qty, priced.unitPrice, json.writeValueAsString(priced.snapshot), l.note?.take(200),
+                Pricing.lineTotal(priced.unitPrice, l.qty, 0, product.unit), product.station, index, product.unit, priced.stockKey, priced.stockUnits).update()
         }
         val o = recompute(merchantId, id, settings)
         val intentId = UUID.randomUUID()
@@ -712,8 +773,20 @@ class OrderService(
         if (!ok) throw NotFound("Table")
     }
 
+    private data class Priced(val unitPrice: Long, val snapshot: List<Map<String, Any?>>, val label: String, val stockKey: String, val stockUnits: Int)
+
+    private fun checkQty(p: Product, qty: Int, online: Boolean) {
+        if (p.unit == "KG") {
+            val max = if (online) 20_000 else 200_000
+            if (qty !in 1..max) throw BadRequest("invalid_qty", "Weight must be 1 g to ${max / 1000} kg")
+        } else {
+            val max = if (online) 99 else 999
+            if (qty !in 1..max) throw BadRequest("invalid_qty", "Quantity must be 1 to $max")
+        }
+    }
+
     /** Unit price and the snapshot of chosen options, validated against the product's groups (min/max). */
-    private fun price(p: Product, chosen: List<ChosenOption>): Triple<Long, List<Map<String, Any?>>, String> {
+    private fun price(p: Product, chosen: List<ChosenOption>): Priced {
         val groups = p.options.associateBy { it.id }
         chosen.forEach { c ->
             val g = groups[c.group] ?: throw BadRequest("invalid_option", "${p.name} has no option group ${c.group}")
@@ -721,6 +794,7 @@ class OrderService(
         }
         if (chosen.toSet().size != chosen.size) throw BadRequest("invalid_option", "A choice is repeated")
         var unit = p.price
+        var units = 1
         val snapshot = mutableListOf<Map<String, Any?>>()
         val variantNames = mutableListOf<String>()
         for (g in p.options) {
@@ -730,12 +804,14 @@ class OrderService(
             }
             for (c in picks) {
                 unit += c.price
+                units *= c.units
                 snapshot += mapOf("group" to g.id, "groupName" to g.name, "option" to c.id, "name" to c.name, "price" to c.price, "variant" to (g.min == 1 && g.max == 1))
                 if (g.min == 1 && g.max == 1) variantNames += c.name
             }
         }
         val label = if (variantNames.isEmpty()) p.name else "${p.name} (${variantNames.joinToString(", ")})"
-        return Triple(unit, snapshot, label.take(160))
+        val key = if (p.stockByVariant) Product.variantKey(p.variantGroups, chosen) else ""
+        return Priced(unit, snapshot, label.take(160), key, units)
     }
 
     private fun recompute(merchantId: UUID, id: UUID, s: PosSettings): Order {
@@ -760,21 +836,6 @@ class OrderService(
         }
         jdbc.sql("UPDATE pos_order SET kitchen_status = 'NEW' WHERE id = ?").param(orderId).update()
         notice(merchantId, "kitchen", mapOf("orderId" to orderId))
-    }
-
-    /** Quantity of a tracked product held by other open orders (INV-03: no selling the last piece twice). */
-    private fun reservedQty(productId: UUID, exceptOrder: UUID): Int =
-        jdbc.sql(
-            """SELECT COALESCE(SUM(l.qty), 0) FROM pos_order_line l JOIN pos_order o ON o.id = l.order_id
-               WHERE l.product_id = ? AND NOT l.voided AND o.id <> ? AND o.status IN ('DRAFT', 'OPEN', 'PLACED', 'SUBMITTED')""",
-        ).args(productId, exceptOrder).query(Int::class.java).single()!!
-
-    private fun consumeStock(orderId: UUID) {
-        jdbc.sql(
-            """UPDATE pos_product p SET stock_qty = GREATEST(0, p.stock_qty - x.q) FROM
-               (SELECT product_id, SUM(qty) q FROM pos_order_line WHERE order_id = ? AND NOT voided GROUP BY product_id) x
-               WHERE p.id = x.product_id AND p.track_stock""",
-        ).param(orderId).update()
     }
 
     fun nextCounter(merchantId: UUID, name: String): Long =

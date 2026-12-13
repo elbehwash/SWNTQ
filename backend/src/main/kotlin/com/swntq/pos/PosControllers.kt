@@ -24,7 +24,7 @@ import java.time.Clock
 import java.time.LocalDate
 import java.util.UUID
 
-data class StaffBody(val name: String? = null, val role: StaffRole? = null, val pin: String? = null, val active: Boolean? = null)
+data class StaffBody(val name: String? = null, val role: StaffRole? = null, val pin: String? = null, val active: Boolean? = null, val bookable: Boolean? = null)
 data class UnlockBody(val staffId: UUID, val pin: String)
 data class AvailabilityBody(val available: Boolean)
 data class TicketStatusBody(val status: String)
@@ -39,6 +39,9 @@ class PosController(
     private val orders: OrderService,
     private val sessions: SessionService,
     private val reports: ReportService,
+    private val samples: SampleService,
+    private val stock: StockService,
+    private val appointments: AppointmentService,
 ) {
     private fun actor(jwt: Jwt, token: String?) = access.actor(jwt.caller().userId, token)
 
@@ -57,11 +60,11 @@ class PosController(
     @PostMapping("/staff")
     fun addStaff(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?, @RequestBody b: StaffBody) =
         access.create(actor(jwt, t), b.name ?: throw BadRequest("invalid_name", "Enter a name"), b.role ?: StaffRole.CASHIER,
-            b.pin ?: throw BadRequest("weak_pin", "Set a PIN"))
+            b.pin ?: if (b.bookable == true) null else throw BadRequest("weak_pin", "Set a PIN"), b.bookable ?: false)
 
     @PutMapping("/staff/{id}")
     fun updateStaff(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?, @PathVariable id: UUID, @RequestBody b: StaffBody) =
-        access.update(actor(jwt, t), id, b.name, b.role, b.pin, b.active)
+        access.update(actor(jwt, t), id, b.name, b.role, b.pin, b.active, b.bookable)
 
     @PostMapping("/staff/unlock")
     fun unlock(@AuthenticationPrincipal jwt: Jwt, @RequestBody b: UnlockBody): Map<String, Any?> {
@@ -85,7 +88,56 @@ class PosController(
         catalog.menu(actor(jwt, t).merchantId, includeArchived = archived)
 
     @PostMapping("/menu/sample")
-    fun sample(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?) = catalog.loadSample(actor(jwt, t))
+    fun sample(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?) = samples.load(actor(jwt, t))
+
+    /** A scanned barcode: the product, and for retail the size and colour it belongs to. */
+    @GetMapping("/barcode/{code}")
+    fun barcode(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?, @PathVariable code: String): Map<String, Any?> {
+        val (p, v) = catalog.byBarcode(actor(jwt, t).merchantId, code) ?: throw NotFound("Barcode")
+        return mapOf("product" to p, "variantKey" to v?.key)
+    }
+
+    // ---- stock
+    @GetMapping("/stock")
+    fun stockList(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?) = stock.items(actor(jwt, t).merchantId)
+
+    @GetMapping("/stock/alerts")
+    fun stockAlerts(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?) = stock.alerts(actor(jwt, t).merchantId)
+
+    @GetMapping("/stock/moves")
+    fun stockMoves(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?,
+                   @RequestParam(required = false) productId: UUID?, @RequestParam(defaultValue = "100") limit: Int) =
+        stock.moves(actor(jwt, t).merchantId, productId, limit)
+
+    @PostMapping("/stock/receive")
+    fun receive(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?, @RequestBody b: ReceiveBody) =
+        stock.receive(actor(jwt, t), b)
+
+    @PostMapping("/stock/adjust")
+    fun adjust(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?, @RequestBody b: AdjustBody) =
+        stock.adjust(actor(jwt, t), b)
+
+    // ---- appointments
+    @GetMapping("/appointments")
+    fun appointmentList(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?,
+                        @RequestParam date: LocalDate, @RequestParam(defaultValue = "1") days: Int) =
+        appointments.list(actor(jwt, t).merchantId, date, days)
+
+    @PostMapping("/appointments")
+    fun book(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?, @RequestBody b: AppointmentBody) =
+        appointments.create(actor(jwt, t), b)
+
+    @PostMapping("/appointments/{id}/status")
+    fun appointmentStatus(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?, @PathVariable id: UUID,
+                          @RequestBody b: AppointmentStatusBody) = appointments.setStatus(actor(jwt, t), id, b.status)
+
+    @PostMapping("/appointments/{id}/checkout")
+    fun checkout(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?, @PathVariable id: UUID) =
+        appointments.checkout(actor(jwt, t), id)
+
+    @GetMapping("/credits/{code}")
+    fun credit(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?, @PathVariable code: String) =
+        orders.credit(actor(jwt, t).merchantId, code)
 
     @PostMapping("/categories")
     fun addCategory(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?, @RequestBody b: CategoryBody) =
@@ -187,6 +239,10 @@ class PosController(
     fun payCash(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?, @PathVariable id: UUID, @RequestBody b: CashPaymentBody) =
         orders.payCash(actor(jwt, t), id, b)
 
+    @PostMapping("/orders/{id}/credit")
+    fun payCredit(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?, @PathVariable id: UUID, @RequestBody b: CreditPaymentBody) =
+        orders.payCredit(actor(jwt, t), id, b)
+
     @PostMapping("/orders/{id}/qr")
     fun qr(@AuthenticationPrincipal jwt: Jwt, @RequestHeader("X-Staff-Token", required = false) t: String?, @PathVariable id: UUID, @RequestBody b: QrBody) =
         orders.requestQr(actor(jwt, t), id, b)
@@ -280,17 +336,18 @@ class ShopController(
     private val orders: OrderService,
     private val merchants: MerchantService,
     private val users: UserRepository,
+    private val appointments: AppointmentService,
     private val clock: Clock,
 ) {
     @GetMapping("/v1/shops")
     fun shops(): List<Map<String, Any?>> =
         jdbc.sql(
-            """SELECT m.id, m.name, m.category, m.static_qr_code FROM merchant m JOIN pos_settings s ON s.merchant_id = m.id
+            """SELECT m.id, m.name, s.business_type, m.static_qr_code, s.use_appointments FROM merchant m JOIN pos_settings s ON s.merchant_id = m.id
                WHERE s.online_ordering ORDER BY m.name LIMIT 200""",
         ).query { rs, _ ->
             val id = rs.getObject(1, UUID::class.java)
             mapOf("id" to id, "name" to rs.getString(2), "category" to rs.getString(3), "code" to rs.getString(4),
-                "open" to catalog.settings(id).isOpen(clock.instant()))
+                "open" to catalog.settings(id).isOpen(clock.instant()), "booking" to rs.getBoolean(5))
         }.list()
 
     @GetMapping("/v1/shops/{code}")
@@ -298,7 +355,8 @@ class ShopController(
         val m = merchants.findByCode(code) ?: throw NotFound("Shop")
         val s = catalog.settings(m.id)
         if (!s.onlineOrdering) throw NotFound("Shop")
-        return mapOf("id" to m.id, "name" to m.name, "category" to m.category, "code" to m.staticQrCode, "open" to s.isOpen(clock.instant()),
+        return mapOf("id" to m.id, "name" to m.name, "category" to s.businessType, "code" to m.staticQrCode, "open" to s.isOpen(clock.instant()),
+            "booking" to s.useAppointments, "slotMinutes" to s.slotMinutes, "useTables" to s.useTables,
             "openingHours" to s.openingHours, "pricesIncludeTax" to s.pricesIncludeTax, "taxBps" to s.taxBps, "serviceBps" to s.serviceBps,
             "menu" to catalog.menu(m.id, onlineOnly = true))
     }
@@ -332,4 +390,20 @@ class ShopController(
 
     @PostMapping("/v1/orders/{id}/cancel")
     fun cancel(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID) = orders.cancelByCustomer(jwt.caller().userId, id)
+
+    // ---- bookings (services)
+    @GetMapping("/v1/shops/{code}/slots")
+    fun slots(@PathVariable code: String, @RequestParam productId: UUID, @RequestParam date: LocalDate, @RequestParam(required = false) staffId: UUID?): List<Slot> {
+        val m = merchants.findByCode(code) ?: throw NotFound("Shop")
+        return appointments.slots(m.id, productId, date, staffId)
+    }
+
+    @PostMapping("/v1/bookings")
+    fun bookVisit(@AuthenticationPrincipal jwt: Jwt, @RequestBody b: BookingBody) = appointments.book(users.find(jwt.caller().userId)!!, b)
+
+    @GetMapping("/v1/bookings")
+    fun bookings(@AuthenticationPrincipal jwt: Jwt, @RequestParam(defaultValue = "30") limit: Int) = appointments.customerBookings(jwt.caller().userId, limit)
+
+    @PostMapping("/v1/bookings/{id}/cancel")
+    fun cancelBooking(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID) = appointments.cancelByCustomer(jwt.caller().userId, id)
 }
