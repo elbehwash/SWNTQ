@@ -23,7 +23,18 @@ class EventStream {
 
   Stream<ServerEvent> get events => _controller.stream;
 
-  void start() => _loop();
+  void start() {
+    final demo = api.demoBackend;
+    if (demo != null) {
+      api.get('/v1/me').then((_) {
+        demo.merchantEvents(api.accessToken ?? '').listen((e) {
+          if (!_closed) _controller.add(ServerEvent(e['event'] as String, jsonEncode(e)));
+        });
+      });
+      return;
+    }
+    _loop();
+  }
 
   Future<void> _loop() async {
     var backoff = 1;

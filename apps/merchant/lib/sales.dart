@@ -50,6 +50,27 @@ class _SalesTabState extends State<SalesTab> {
     }
   }
 
+  /// Browser demo only: runs the 07:00 next-working-day settlement now.
+  Future<void> _settle() async {
+    final s = S.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final r = await widget.api.post('/v1/demo/settle', {}) as Map<String, dynamic>;
+      final parts = ['${s.t('demo.settled')}: ${Money.format(r['settled'] as int, locale: s.lang)}'];
+      if (r['payout'] != null) {
+        parts.add('${s.t('demo.paidOut')} ${r['payout']['destination']}: ${Money.format(r['payout']['amount'] as int, locale: s.lang)}');
+      } else if (r['linked'] == false) {
+        parts.add(s.t('demo.notLinkedPayout'));
+      } else if (r['payoutError'] != null) {
+        parts.add('${s.t('demo.payoutFailed')}: ${s.error(r['payoutError'] as String, r['payoutError'] as String)}');
+      }
+      messenger.showSnackBar(SnackBar(content: Text(parts.join('\n'))));
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+    _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
@@ -80,6 +101,24 @@ class _SalesTabState extends State<SalesTab> {
             stat(s.t('merchant.pending'), m('pendingBalance')),
             stat(s.t('merchant.available'), m('availableBalance')),
           ]),
+          if (d?['lastPayout'] != null)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.account_balance),
+                title: Text('${s.t('merchant.lastPayout')}: ${Money.format(d!['lastPayout']['amount'] as int, locale: s.lang)}'),
+                subtitle: Text('${d['lastPayout']['destination']} · '
+                    '${DateFormat.yMMMd(s.lang).add_jm().format(DateTime.parse(d['lastPayout']['at'] as String).toLocal())}'),
+              ),
+            ),
+          if (widget.api.demoBackend != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.schedule),
+                label: Text(s.t('demo.settle')),
+                onPressed: _settle,
+              ),
+            ),
           if (_linkLoaded && _link == null)
             Card(
               color: Theme.of(context).colorScheme.errorContainer,

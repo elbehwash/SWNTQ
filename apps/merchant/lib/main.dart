@@ -18,6 +18,7 @@ class MerchantApp extends StatelessWidget {
         title: 'SWNTQ Business',
         theme: SwntqTheme.light(),
         darkTheme: SwntqTheme.dark(),
+        locale: AppConfig.forcedLocale,
         supportedLocales: SwntqTheme.locales,
         localizationsDelegates: SwntqTheme.delegates,
         home: _Gate(api: api),

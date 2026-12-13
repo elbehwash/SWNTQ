@@ -17,6 +17,7 @@ class CustomerApp extends StatelessWidget {
         title: 'SWNTQ',
         theme: SwntqTheme.light(),
         darkTheme: SwntqTheme.dark(),
+        locale: AppConfig.forcedLocale,
         supportedLocales: SwntqTheme.locales,
         localizationsDelegates: SwntqTheme.delegates,
         home: _Gate(api: api),

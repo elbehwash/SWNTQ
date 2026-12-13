@@ -39,6 +39,14 @@ cd apps/merchant && flutter run
 
 Try the full loop: sign up in the merchant app, register a business, type an amount and press Charge. Sign up in the customer app, tap Top up and use the test button to simulate cash at a post office, tap Scan & pay and scan the QR (on an emulator, use the keyboard icon to paste the code). The merchant screen turns green when the payment lands.
 
+
+## Try it in a browser (demo)
+
+`infra/demo/build_demo.sh` builds both apps for the web with a built-in test backend
+(`--dart-define=DEMO=true`, see `packages/swntq_core/lib/src/demo/`) and puts them side by side on one
+page with a test script. No server or database is needed. Demo builds never talk to a real backend
+and must not be shipped to users.
+
 ## Tests
 
 ```bash

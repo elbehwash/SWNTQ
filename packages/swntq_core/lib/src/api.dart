@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
 import 'config.dart';
+import 'demo/demo.dart';
 import 'device_keys.dart';
 
 /// An error the backend returned. [code] is stable (e.g. "insufficient_funds") and is what the UI translates.
@@ -23,8 +24,8 @@ enum AppRole { customer, merchant }
 /// Talks to the SWNTQ backend: sessions, token refresh, signed money requests.
 class ApiClient extends ChangeNotifier {
   ApiClient({required this.role, SecretStore? store, http.Client? httpClient, String? baseUrl})
-      : _store = store ?? SecureSecretStore(),
-        _http = httpClient ?? http.Client(),
+      : _store = store ?? (AppConfig.demo ? Demo.secrets(role.name) : SecureSecretStore()),
+        _http = httpClient ?? (AppConfig.demo ? Demo.backend : http.Client()),
         baseUrl = baseUrl ?? AppConfig.apiBaseUrl {
     keys = DeviceKeys(_store);
   }
@@ -41,6 +42,10 @@ class ApiClient extends ChangeNotifier {
   static const _refreshKey = 'swntq.session.refresh';
   String get _roleName => role == AppRole.customer ? 'CUSTOMER' : 'MERCHANT';
   bool get signedIn => _refresh != null;
+
+  /// The built-in test backend, when this is the browser demo.
+  DemoBackend? get demoBackend => _http is DemoBackend ? _http : null;
+  String? get accessToken => _access;
 
   /// Restores a saved session at app start. Returns true if the user is signed in.
   Future<bool> restore() async {

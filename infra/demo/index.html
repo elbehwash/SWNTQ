@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SWNTQ app demo</title>
+<meta name="claude:search" content="A working browser demo of the SWNTQ customer wallet app and merchant POS app, shown side by side as two phones. Testers sign up, top up at a simulated post office, pay a shop by QR code and run settlement, following a step-by-step test script. Built-in test backend, no install.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#111418,#e8ebf5);--muted:light-dark(#4a5260,#a9b0c2);--zone:light-dark(#eef4f1,#121a24);--line:light-dark(#d5dde3,#26303f);--brand:#0b6e4f;--accent:#e0a100}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;line-height:1.1;margin:0}
+header{background:var(--brand);color:#fff}
+.bar{max-width:1240px;margin:auto;padding:18px 20px;display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between}
+header h1{font-size:clamp(24px,4vw,36px)}
+header p{margin:4px 0 0;opacity:.9}
+.tools{display:flex;gap:8px;flex-wrap:wrap}
+button{font:inherit;font-weight:600;min-height:44px;padding:0 16px;border-radius:10px;border:1.5px solid #fff;background:transparent;color:#fff;cursor:pointer}
+button[aria-pressed=true]{background:#fff;color:var(--brand)}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+main{max-width:1240px;margin:auto;padding:20px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.05fr);gap:24px;align-items:start}
+.phone h2{font-size:18px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.phone h2 span{font:400 14px Inter,sans-serif;color:var(--muted)}
+.frame{border:10px solid #1b1f24;border-radius:34px;overflow:hidden;background:#fff;height:min(780px,82vh);box-shadow:0 10px 30px rgb(0 0 0 / .18)}
+iframe{display:block;width:100%;height:100%;border:0}
+.script{background:var(--zone);border-radius:16px;padding:20px;border:1px solid var(--line)}
+.script h2{font-size:22px;margin-bottom:12px}
+.script h3{font-size:16px;margin:20px 0 8px}
+ol{margin:0;padding-inline-start:22px}
+li{margin-bottom:8px}
+b.who{display:inline-block;font-size:12px;font-weight:600;padding:1px 8px;border-radius:99px;color:#fff;margin-inline-end:6px;vertical-align:1px}
+.c{background:var(--brand)}.m{background:#3d4a5c}
+code{font-family:ui-monospace,Menlo,monospace;font-size:14px;background:light-dark(#fff,#0a0d18);border:1px solid var(--line);padding:0 5px;border-radius:5px;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{text-align:start;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--muted)}
+.note{font-size:13px;color:var(--muted);margin-top:14px}
+@media(max-width:1100px){main{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.script{grid-column:1/-1}}
+@media(max-width:700px){main{grid-template-columns:minmax(0,1fr)}.frame{height:720px}}
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <div><h1>SWNTQ app demo</h1><p>The customer app and the shop's POS, running side by side on a built-in test backend.</p></div>
+  <div class="tools" role="group" aria-label="Language and reset">
+    <button id="en" aria-pressed="true">English</button>
+    <button id="ar" aria-pressed="false">العربية</button>
+    <button id="reset">Start over</button>
+  </div>
+</div></header>
+<main>
+  <section class="phone"><h2>Customer app <span>SWNTQ</span></h2><div class="frame"><iframe id="cust" title="Customer app" src="customer/index.html?lang=en"></iframe></div></section>
+  <section class="phone"><h2>Shop POS <span>SWNTQ Business</span></h2><div class="frame"><iframe id="merch" title="Shop POS app" src="merchant/index.html?lang=en"></iframe></div></section>
+  <section class="script">
+    <h2>Test script</h2>
+    <ol>
+      <li><b class="who m">Shop</b>Enter mobile <code>01012345678</code>, tap Send code, type the test code <code>123456</code>. Enter a name, then choose a PIN such as <code>482915</code> twice.</li>
+      <li><b class="who m">Shop</b>Register the business, for example <code>Koshary Ali</code>, Restaurant.</li>
+      <li><b class="who c">Customer</b>Sign up the same way with <code>01198765432</code>, code <code>123456</code> and a PIN.</li>
+      <li><b class="who c">Customer</b>Tap Top up, type <code>500</code>, tap "Test: simulate a post-office top-up". Your balance shows EGP 500.</li>
+      <li><b class="who m">Shop</b>On Charge, type <code>1 2 0</code> then <code>00</code> (EGP 120.00) and tap Charge. A QR code appears.</li>
+      <li><b class="who c">Customer</b>Tap Scan &amp; pay and pick the EGP 120 payment request (it stands in for the camera). Tap Pay, enter your PIN. The shop screen turns green.</li>
+      <li><b class="who m">Shop</b>Open Today's sales: EGP 120 sold, EGP 1.80 fee (1.5%), EGP 118.20 settling.</li>
+      <li><b class="who m">Shop</b>Tap the bank icon at the top, link national ID <code>28501011234567</code> and account <code>5555666677</code>.</li>
+      <li><b class="who m">Shop</b>Back on Today's sales, tap "Demo: run next-day settlement now". The money is paid out to ****6677.</li>
+    </ol>
+    <h3>Pay from an Egypt Post account and test failures</h3>
+    <ol>
+      <li><b class="who c">Customer</b>Tap the Egypt Post account card and link national ID <code>29001011234567</code>, account <code>1234567890</code>. It starts with EGP 5,000.</li>
+      <li><b class="who c">Customer</b>Scan &amp; pay, pick the shop QR code, type an amount and choose "Egypt Post account" before paying.</li>
+    </ol>
+    <table>
+      <thead><tr><th>Try this</th><th>What happens</th></tr></thead>
+      <tbody>
+        <tr><td>Pay <code>13.13</code> from the Egypt Post account</td><td>Egypt Post declines</td></tr>
+        <tr><td>Pay <code>99.99</code> from the Egypt Post account</td><td>Egypt Post doesn't answer; error after 3 seconds</td></tr>
+        <tr><td>Account number ending <code>0000</code></td><td>Debit authorization pending, so paying from it isn't offered</td></tr>
+        <tr><td>Account number ending <code>1111</code></td><td>Debit authorization rejected</td></tr>
+        <tr><td>Account number ending <code>9999</code></td><td>Only EGP 10 in the account: "Not enough balance"</td></tr>
+        <tr><td>Pay more than the wallet holds</td><td>"Not enough balance"</td></tr>
+        <tr><td>Wrong PIN 5 times</td><td>Payments locked for 30 minutes</td></tr>
+        <tr><td>Wait 5 minutes on a shop QR</td><td>The code expires</td></tr>
+      </tbody>
+    </table>
+    <p class="note">Test data only. Everything stays in this browser; "Start over" clears it. The real system runs on SWNTQ's server and Egypt Post's API; this demo imitates both.</p>
+  </section>
+</main>
+<script>
+{
+  const cust = document.getElementById('cust'), merch = document.getElementById('merch');
+  const btn = {en: document.getElementById('en'), ar: document.getElementById('ar')};
+  let lang = 'en';
+  try { lang = localStorage.getItem('swntq.demo.lang') || 'en'; } catch (e) {}
+  const load = () => {
+    cust.src = 'customer/index.html?lang=' + lang;
+    merch.src = 'merchant/index.html?lang=' + lang;
+    for (const k in btn) btn[k].setAttribute('aria-pressed', String(k === lang));
+  };
+  for (const k in btn) btn[k].addEventListener('click', () => {
+    lang = k;
+    try { localStorage.setItem('swntq.demo.lang', k); } catch (e) {}
+    load();
+  });
+  document.getElementById('reset').addEventListener('click', () => {
+    try {
+      Object.keys(localStorage).filter(k => k.startsWith('swntq.demo') && k !== 'swntq.demo.lang').forEach(k => localStorage.removeItem(k));
+    } catch (e) {}
+    load();
+  });
+  if (lang !== 'en') load();
+}
+</script>
+</body>
+</html>

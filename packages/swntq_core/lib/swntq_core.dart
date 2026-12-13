@@ -11,3 +11,4 @@ export 'src/sign_in.dart';
 export 'src/pin_pad.dart';
 export 'src/sse.dart';
 export 'src/egypt_post_link.dart';
+export 'src/demo/demo.dart';

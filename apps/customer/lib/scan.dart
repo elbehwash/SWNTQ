@@ -15,7 +15,7 @@ class ScanScreen extends StatefulWidget {
 }
 
 class _ScanScreenState extends State<ScanScreen> {
-  final _controller = MobileScannerController(formats: const [BarcodeFormat.qrCode]);
+  late final _controller = MobileScannerController(formats: const [BarcodeFormat.qrCode], autoStart: widget.api.demoBackend == null);
   bool _handling = false;
 
   Future<void> _handle(String code) async {
@@ -63,13 +63,65 @@ class _ScanScreenState extends State<ScanScreen> {
         title: Text(s.t('scan.title')),
         actions: [IconButton(onPressed: _paste, icon: const Icon(Icons.keyboard))],
       ),
-      body: MobileScanner(
-        controller: _controller,
-        onDetect: (capture) {
-          final v = capture.barcodes.firstOrNull?.rawValue;
-          if (v != null && v.startsWith('swntq://')) _handle(v);
-        },
-      ),
+      body: widget.api.demoBackend != null
+          ? _DemoCodes(backend: widget.api.demoBackend!, onPick: _handle)
+          : MobileScanner(
+              controller: _controller,
+              onDetect: (capture) {
+                final v = capture.barcodes.firstOrNull?.rawValue;
+                if (v != null && v.startsWith('swntq://')) _handle(v);
+              },
+            ),
+    );
+  }
+}
+
+/// Browser demo only: a camera cannot see the merchant app next to it, so list what is on its screen.
+class _DemoCodes extends StatefulWidget {
+  const _DemoCodes({required this.backend, required this.onPick});
+  final DemoBackend backend;
+  final void Function(String qr) onPick;
+
+  @override
+  State<_DemoCodes> createState() => _DemoCodesState();
+}
+
+class _DemoCodesState extends State<_DemoCodes> {
+  late final _sub = widget.backend.storage.changes.listen((_) => setState(() {}));
+
+  @override
+  void initState() {
+    super.initState();
+    _sub;
+  }
+
+  @override
+  void dispose() {
+    _sub.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final codes = widget.backend.scannableCodes();
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text(s.t('demo.scanTitle'), style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        if (codes.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Text(s.t('demo.scanNone'))),
+        for (final c in codes)
+          Card(
+            child: ListTile(
+              leading: Icon(c.amount == null ? Icons.qr_code_2 : Icons.receipt_long),
+              title: Text(c.merchantName),
+              subtitle: Text(c.amount == null ? s.t('demo.shopCode') : '${s.t('demo.request')} · ${Money.format(c.amount!, locale: s.lang)}'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => widget.onPick(c.qr),
+            ),
+          ),
+      ],
     );
   }
 }

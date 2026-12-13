@@ -25,7 +25,7 @@ class _TopUpScreenState extends State<TopUpScreen> {
     }).catchError((_) {});
   }
 
-  /// Debug builds only: plays the clerk against the backend's dev post office.
+  /// Debug builds and the browser demo only: plays the clerk against the backend's dev post office.
   Future<void> _simulate() async {
     final amount = Money.parse(_amount.text);
     if (amount == null || amount <= 0) return;
@@ -70,7 +70,7 @@ class _TopUpScreenState extends State<TopUpScreen> {
                 trailing: Text(_phone!, textDirection: TextDirection.ltr, style: theme.textTheme.titleMedium),
               ),
             ),
-          if (kDebugMode) ...[
+          if (kDebugMode || AppConfig.demo) ...[
             const Divider(height: 48),
             TextField(
               controller: _amount,
