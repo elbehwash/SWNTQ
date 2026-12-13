@@ -206,13 +206,7 @@ class _PosShellState extends State<PosShell> {
 class _Logo extends StatelessWidget {
   const _Logo();
   @override
-  Widget build(BuildContext context) => Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(color: PosColors.amber, borderRadius: BorderRadius.circular(12)),
-        alignment: Alignment.center,
-        child: const Text('S', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: PosColors.brandDark)),
-      );
+  Widget build(BuildContext context) => const Padding(padding: EdgeInsets.symmetric(vertical: 4), child: SwntqLogo(mark: true, height: 34));
 }
 
 class _TopBar extends StatelessWidget {
@@ -230,6 +224,7 @@ class _TopBar extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         child: Row(children: [
+          if (!isWide(context)) const Padding(padding: EdgeInsetsDirectional.only(end: 10), child: SwntqLogo(mark: true, height: 26)),
           Expanded(
             child: Text(pos.merchant?['name'] as String? ?? '', overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),

@@ -50,7 +50,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final balance = _wallet?['balance'] as int?;
     return Scaffold(
       appBar: AppBar(
-        title: Text(s.t('app.customer')),
+        title: Semantics(label: s.t('app.customer'), child: const ExcludeSemantics(child: SwntqLogo(height: 34))),
         actions: [
           IconButton(
             tooltip: s.t('common.signout'),

@@ -2,13 +2,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:swntq_core/swntq_core.dart';
 import 'package:uuid/uuid.dart';
 
-/// SWNTQ point-of-sale look: deep green brand with an amber accent, warm off-white surfaces.
+/// SWNTQ point-of-sale look, from the logo: charcoal and steel with the orange "W" as the accent.
 class PosColors {
-  static const brand = Color(0xFF0B6E4F);
-  static const brandDark = Color(0xFF07402F);
-  static const amber = Color(0xFFE0A100);
-  static const free = Color(0xFFE8F3EE);
-  static const busy = Color(0xFFFFF1CC);
+  /// Buttons and positive figures: the logo's orange, deepened so white text on it stays readable.
+  static const brand = SwntqBrand.orangeDeep;
+  /// The side rail and lock screen: the logo's charcoal.
+  static const brandDark = SwntqBrand.charcoal;
+  /// Highlights (selected section, unsent items, new app orders): the logo's orange, with charcoal text.
+  static const amber = SwntqBrand.orange;
+  static const free = SwntqBrand.silver;
+  static const busy = Color(0xFFFFE3CF);
   static const ready = Color(0xFFD7F0FF);
   static const danger = Color(0xFFB3261E);
 }
