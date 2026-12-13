@@ -7,6 +7,8 @@ import 'demo_backend_test.dart' show signUp;
 Matcher code(String c) => throwsA(isA<ApiException>().having((e) => e.code, 'code', c));
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('pricing matches the backend', () {
     final t = PosPricing.totals([11400, 5700], 1000, true, const PosTaxRules(serviceBps: 1200));
     expect([t.subtotal, t.discount, t.serviceCharge, t.total, t.tax], [17100, 1710, 1847, 17237, 2117]);
@@ -110,14 +112,14 @@ void main() {
     await pos.start();
     await api.post('/v1/pos/menu/sample', {});
     final menu = await pos.refreshMenu();
-    final water = menu.products.firstWhere((p) => p.name == 'Ta\'ameya plate');
+    final water = menu.products.firstWhere((p) => p.name == 'Iced tea');
     await api.post('/v1/pos/sessions', {'openingCash': 0});
 
     flaky.down = true;
     final d = OrderDraft(id: 'off-1', service: 'TAKEAWAY')
       ..lines.add(DraftLine(id: 'x1', productId: water.id, name: water.name, unitPrice: water.price, qty: 2));
     expect(await pos.saveOrder(d), isNull);
-    expect(await pos.payCash('off-1', 'cash-1', 9000, 10000), isNull);
+    expect(await pos.payCash('off-1', 'cash-1', 10000, 10000), isNull);
     expect(pos.queue.length, 2);
     expect(pos.online, false);
     expect(pos.pendingOrderIds, ['off-1']);
@@ -127,7 +129,7 @@ void main() {
     expect(pos.queue, isEmpty);
     final o = await api.get('/v1/pos/orders/off-1');
     expect(o['status'], 'PAID');
-    expect(o['paid'], 9000);
+    expect(o['paid'], 10000);
     await pos.sync(); // nothing left, nothing doubled
     expect((await api.get('/v1/pos/orders/off-1'))['payments'].length, 1);
   });

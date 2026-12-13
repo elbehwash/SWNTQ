@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
 
 import '../pos/models.dart';
@@ -211,8 +212,8 @@ class DemoBackend extends http.BaseClient {
         case 'POST /v1/payments':
           return _pay(s, user, b!, idem);
       }
-      if (path.startsWith('/v1/shops') || path.startsWith('/v1/orders')) {
-        final r = await _shopRoute(method, path, b, s, user);
+      if (path.startsWith('/v1/shops') || path.startsWith('/v1/orders') || path.startsWith('/v1/bookings')) {
+        final r = await _shopRoute(method, path, query, b, s, user);
         if (!identical(r, _notFound)) return r;
       }
     }

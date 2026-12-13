@@ -3,8 +3,9 @@
 class PosPricing {
   static int pct(int amount, int bps) => bps == 0 ? 0 : _floorDiv(amount * bps + 5000, 10000);
 
-  static int lineTotal(int unitPrice, int qty, int discountBps) {
-    final gross = unitPrice * qty;
+  /// [unit] KG: [qty] is grams and [unitPrice] is per kg.
+  static int lineTotal(int unitPrice, int qty, int discountBps, [String unit = 'EACH']) {
+    final gross = unit == 'KG' ? _floorDiv(unitPrice * qty + 500, 1000) : unitPrice * qty;
     return gross - pct(gross, discountBps);
   }
 

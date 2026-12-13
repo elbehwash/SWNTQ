@@ -36,6 +36,11 @@ class PosClient extends ChangeNotifier {
   Map<String, dynamic> get settings => ((me?['settings'] as Map?) ?? {}).cast();
   Map<String, dynamic>? get session => (me?['session'] as Map?)?.cast();
   PosTaxRules get taxRules => PosTaxRules.fromJson(settings);
+  /// RESTAURANT, CAFE, GROCERY, PHARMACY, RETAIL, SERVICES or OTHER.
+  String get businessType => settings['businessType'] as String? ?? 'RESTAURANT';
+  bool get useTables => settings['useTables'] as bool? ?? true;
+  bool get useKitchen => settings['useKitchen'] as bool? ?? true;
+  bool get useAppointments => settings['useAppointments'] as bool? ?? false;
   String get role => staff?['role'] as String? ?? 'OWNER';
   bool atLeast(String r) => _rank(role) >= _rank(r);
   static int _rank(String r) => const ['KITCHEN', 'WAITER', 'CASHIER', 'MANAGER', 'OWNER'].indexOf(r);

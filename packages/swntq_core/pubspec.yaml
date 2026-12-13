@@ -34,6 +34,7 @@ flutter:
   # The SWNTQ logo and its "W" mark.
   assets:
     - assets/brand/
+    - assets/samples/
   # Arabic font bundled with the app, so Arabic text is laid out with the right font from the first frame
   # (on the web, a font fetched later can leave labels cut off). SIL Open Font License: fonts/OFL.txt.
   fonts:

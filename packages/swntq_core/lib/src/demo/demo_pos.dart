@@ -12,7 +12,7 @@ extension _Pos on DemoBackend {
 
   Map<String, dynamic> _pos(Map<String, dynamic> s, String merchantId) {
     final all = (s['pos'] ??= <String, dynamic>{}) as Map<String, dynamic>;
-    return (all[merchantId] ??= <String, dynamic>{
+    final p = (all[merchantId] ??= <String, dynamic>{
       'settings': <String, dynamic>{
         'pricesIncludeTax': true, 'taxBps': 1400, 'serviceBps': 0, 'discountApprovalBps': 1000, 'dayStartHour': 4,
         'onlineOrdering': false, 'acceptMinutes': 5, 'openingHours': <String, dynamic>{}, 'receiptHeader': null,
@@ -22,6 +22,20 @@ extension _Pos on DemoBackend {
       'sessions': <dynamic>[], 'moves': <dynamic>[], 'orders': <String, dynamic>{}, 'tickets': <dynamic>[], 'counters': <String, dynamic>{},
       'audit': <dynamic>[],
     }) as Map<String, dynamic>;
+    // Added for every business type; filled in for shops saved by an older demo too.
+    final type = ((s['merchants'] as Map)[merchantId] as Map?)?['category'] as String? ?? 'RESTAURANT';
+    final t = businessTypes.contains(type) ? type : 'OTHER';
+    final settings = p['settings'] as Map<String, dynamic>;
+    settings.putIfAbsent('businessType', () => t);
+    settings.putIfAbsent('useTables', () => t == 'RESTAURANT');
+    settings.putIfAbsent('useKitchen', () => t == 'RESTAURANT' || t == 'CAFE');
+    settings.putIfAbsent('useAppointments', () => t == 'SERVICES');
+    settings.putIfAbsent('slotMinutes', () => 30);
+    settings.putIfAbsent('expiryWarnDays', () => 60);
+    for (final k in ['batches', 'stockMoves', 'credits', 'appointments']) {
+      p.putIfAbsent(k, () => <dynamic>[]);
+    }
+    return p;
   }
 
   List<Map<String, dynamic>> _list(Map<String, dynamic> p, String k) => (p[k] as List).cast<Map<String, dynamic>>();
@@ -48,7 +62,7 @@ extension _Pos on DemoBackend {
 
   Map<String, dynamic> _staffView(Map<String, dynamic> st) => {
         'id': st['id'], 'merchantId': st['merchantId'], 'name': st['name'], 'role': st['role'], 'active': st['active'],
-        'hasPin': (st['pin'] as String? ?? '').isNotEmpty,
+        'hasPin': (st['pin'] as String? ?? '').isNotEmpty, 'bookable': st['bookable'] == true,
       };
 
   // ------------------------------------------------------------------ routing
@@ -132,8 +146,9 @@ extension _Pos on DemoBackend {
         if (_ranks.indexOf(role) >= 3 && actor['role'] != 'OWNER') throw _Err(403, 'role_required', 'Only the owner can add managers');
         final name = (b['name'] as String? ?? '').trim();
         if (name.isEmpty) throw _Err(400, 'invalid_name', 'Enter a name');
-        _validPin(b['pin'] as String? ?? '');
-        final st = {'id': _id(s, 'st'), 'merchantId': m['id'], 'name': name, 'role': role, 'pin': b['pin'], 'active': true, 'wrong': 0};
+        if (b['pin'] != null || b['bookable'] != true) _validPin(b['pin'] as String? ?? '');
+        final st = {'id': _id(s, 'st'), 'merchantId': m['id'], 'name': name, 'role': role, 'pin': b['pin'] ?? '', 'active': true, 'wrong': 0,
+          'bookable': b['bookable'] == true};
         _list(p, 'staff').add(st);
         _audit(p, actor, 'STAFF_ADDED', 'staff', st['id'] as String, {'name': name, 'role': role});
         return _staffView(st);
@@ -162,8 +177,8 @@ extension _Pos on DemoBackend {
         return _menu(p, archived: q['archived'] == 'true');
       case 'POST /v1/pos/menu/sample':
         _require(actor, 'MANAGER');
-        if (_list(p, 'products').isNotEmpty) throw _Err(400, 'menu_not_empty', 'The sample menu can only be loaded into an empty menu');
-        _sample(s, p, actor);
+        if (_list(p, 'products').isNotEmpty) throw _Err(400, 'menu_not_empty', 'The sample can only be loaded into an empty catalog');
+        await _sample(s, p, actor);
         return _menu(p);
       case 'POST /v1/pos/categories':
         _require(actor, 'MANAGER');
@@ -229,6 +244,78 @@ extension _Pos on DemoBackend {
       case 'GET /v1/pos/reports/sales':
         _require(actor, 'MANAGER');
         return _sales(p, q['from']!, q['to']!);
+      case 'GET /v1/pos/stock':
+        return _stockItems(p);
+      case 'GET /v1/pos/stock/alerts':
+        final all = _stockItems(p);
+        return {
+          'low': [for (final i in all) if (i['low'] == true) i],
+          'expiring': [for (final i in all) if ((i['batches'] as List).any((b) => (b as Map)['expiringSoon'] == true)) i],
+          'expired': [for (final i in all) if ((i['batches'] as List).any((b) => (b as Map)['expired'] == true)) i],
+        };
+      case 'GET /v1/pos/stock/moves':
+        return [
+          for (final mv in _list(p, 'stockMoves').reversed)
+            if (q['productId'] == null || mv['productId'] == q['productId']) mv,
+        ].take(int.tryParse(q['limit'] ?? '') ?? 100).toList();
+      case 'POST /v1/pos/stock/receive':
+        return _receive(s, p, actor, b);
+      case 'POST /v1/pos/stock/adjust':
+        return _adjust(p, actor, b);
+      case 'GET /v1/pos/appointments':
+        final from = DateTime.parse(q['date']!);
+        final to = from.add(Duration(days: int.tryParse(q['days'] ?? '') ?? 1));
+        return [
+          for (final a in _list(p, 'appointments')..sort((a, b) => (a['startsAt'] as String).compareTo(b['startsAt'] as String)))
+            if (!_cairo(a['startsAt'] as String).isBefore(from) && _cairo(a['startsAt'] as String).isBefore(to)) _apptView(s, p, a),
+        ];
+      case 'POST /v1/pos/appointments':
+        _require(actor, 'WAITER');
+        final existing = _list(p, 'appointments').where((a) => a['id'] == b['id']).firstOrNull;
+        if (existing != null) return _apptView(s, p, existing);
+        if ((b['customerName'] as String? ?? '').trim().isEmpty) throw _Err(400, 'name_required', "Enter the customer's name");
+        final a = _book(s, p, b['id'] as String, b['staffId'] as String, b['productId'] as String, b['startsAt'] as String, null,
+            (b['customerName'] as String).trim(), b['customerPhone'] as String?, 'POS', b['note'] as String?);
+        _audit(p, actor, 'APPOINTMENT_BOOKED', 'appointment', a['id'] as String, {'at': a['startsAt']});
+        _notice(s, m['id'] as String, 'appointments', {'appointmentId': a['id']});
+        return _apptView(s, p, a);
+    }
+    if (match(r'/v1/pos/barcode/([^/]+)') case final mm?) {
+      final found = lookupBarcode(PosMenu.fromJson(_menu(p)), Uri.decodeComponent(mm.group(1)!));
+      if (found == null || found.grams != null) throw _Err(404, 'not_found', 'Barcode not found');
+      return {'product': found.product.json, 'variantKey': found.variantKey};
+    }
+    if (match(r'/v1/pos/credits/([^/]+)') case final mm?) {
+      final c = _list(p, 'credits').where((c) => c['code'] == mm.group(1)!.trim().toUpperCase()).firstOrNull;
+      if (c == null) throw _Err(404, 'not_found', 'Store credit not found');
+      return c;
+    }
+    if (match(r'/v1/pos/appointments/([^/]+)/(status|checkout)') case final mm?) {
+      final a = _list(p, 'appointments').where((a) => a['id'] == mm.group(1)).firstOrNull ?? (throw _Err(404, 'not_found', 'Appointment not found'));
+      if (mm.group(2) == 'status') {
+        _require(actor, 'WAITER');
+        final status = b['status'] as String? ?? '';
+        if (!['BOOKED', 'ARRIVED', 'CANCELLED', 'NO_SHOW'].contains(status)) throw _Err(400, 'invalid_status', 'Unknown status');
+        if (['DONE', 'CANCELLED'].contains(a['status'])) throw _Err(409, 'appointment_closed', 'This appointment is ${(a['status'] as String).toLowerCase()}');
+        a['status'] = status;
+        _audit(p, actor, 'APPOINTMENT_$status', 'appointment', a['id'] as String);
+        _notice(s, m['id'] as String, 'appointments', {'appointmentId': a['id']});
+        return _apptView(s, p, a);
+      }
+      _require(actor, 'CASHIER');
+      if (a['orderId'] != null) return _orderView(s, p, (p['orders'] as Map)[a['orderId']] as Map<String, dynamic>);
+      if (a['status'] == 'CANCELLED') throw _Err(409, 'appointment_closed', 'This appointment was cancelled');
+      final view = _apptView(s, p, a);
+      final orderId = _id(s, 'o');
+      final o = await _orderAction('PUT', orderId, null, {
+        'service': 'TAKEAWAY', 'customerName': a['customerName'],
+        'note': [ '${view['serviceName']} with ${view['staffName']}', ?a['note'] ].join(' · '),
+        'lines': [{'id': _id(s, 'l'), 'productId': a['productId'], 'qty': 1}],
+      }, s, m, p, actor);
+      a['status'] = 'DONE';
+      a['orderId'] = orderId;
+      _audit(p, actor, 'APPOINTMENT_DONE', 'appointment', a['id'] as String);
+      return o;
     }
 
     if (match(r'/v1/pos/staff/([^/]+)') case final mm? when method == 'PUT') {
@@ -238,7 +325,7 @@ extension _Pos on DemoBackend {
         throw _Err(409, 'owner_required', 'The owner cannot be removed or demoted');
       }
       if (b['pin'] != null) _validPin(b['pin'] as String);
-      for (final k in ['name', 'role', 'active', 'pin']) {
+      for (final k in ['name', 'role', 'active', 'pin', 'bookable']) {
         if (b[k] != null) st[k] = b[k];
       }
       if (b['pin'] != null) st['wrong'] = 0;
@@ -329,7 +416,7 @@ extension _Pos on DemoBackend {
         'categories': [for (final c in _list(p, 'categories')) if (!onlineOnly || c['active'] == true) c],
         'products': [
           for (final pr in _list(p, 'products'))
-            if ((archived || pr['archived'] != true) && (!onlineOnly || pr['online'] == true)) pr,
+            if ((archived || pr['archived'] != true) && (!onlineOnly || (pr['online'] == true && pr['needsPrescription'] != true))) pr,
         ],
       };
 
@@ -337,6 +424,14 @@ extension _Pos on DemoBackend {
     final name = (b['name'] as String? ?? '').trim();
     if (name.isEmpty) throw _Err(400, 'invalid_name', 'Enter a product name');
     if ((b['price'] as int? ?? -1) < 0) throw _Err(400, 'invalid_price', 'Enter a price');
+    if (b['kind'] == 'SERVICE' && ((b['durationMinutes'] as int?) ?? 0) < 5) {
+      throw _Err(400, 'invalid_duration', 'Enter how long the service takes, 5 to 600 minutes');
+    }
+    final codes = [
+      if ((b['barcode'] as String?)?.trim().isNotEmpty == true) (b['barcode'] as String).trim(),
+      for (final v in (b['variants'] as List? ?? []).cast<Map>()) if ((v['barcode'] as String?)?.trim().isNotEmpty == true) (v['barcode'] as String).trim(),
+    ];
+    if (codes.toSet().length != codes.length) throw _Err(400, 'duplicate_barcode', 'Each barcode can be used once');
     final groups = (b['options'] as List? ?? []).cast<Map>();
     for (final g in groups) {
       final min = g['min'] as int? ?? 0, max = g['max'] as int? ?? 1, n = (g['options'] as List? ?? []).length;
@@ -351,8 +446,13 @@ extension _Pos on DemoBackend {
       'categoryId': b['categoryId'], 'name': name, 'description': b['description'], 'price': b['price'], 'sku': b['sku'],
       'barcode': b['barcode'], 'imageUrl': b['imageUrl'], 'options': b['options'] ?? [], 'station': b['station'] ?? 'KITCHEN',
       'available': b['available'] ?? true, 'online': b['online'] ?? true, 'trackStock': b['trackStock'] ?? false,
-      'stockQty': b['stockQty'], 'sort': b['sort'] ?? 0, 'archived': b['archived'] ?? false,
+      'stockQty': b['trackBatches'] == true ? (existing?['stockQty'] ?? 0) : b['stockQty'], 'sort': b['sort'] ?? 0, 'archived': b['archived'] ?? false,
+      'kind': b['kind'] ?? 'GOOD', 'unit': b['unit'] ?? 'EACH', 'variants': b['variants'] ?? [], 'trackBatches': b['trackBatches'] ?? false,
+      'needsPrescription': b['needsPrescription'] ?? false, 'reorderLevel': b['reorderLevel'], 'durationMinutes': b['durationMinutes'],
     });
+    if ((pr['variants'] as List).isNotEmpty) {
+      pr['stockQty'] = (pr['variants'] as List).fold<int>(0, (a, v) => a + ((v as Map)['stock'] as int? ?? 0));
+    }
     if (existing == null) _list(p, 'products').add(pr);
     _audit(p, actor, existing == null ? 'PRODUCT_ADDED' : 'PRODUCT_CHANGED', 'product', pr['id'] as String, {'name': name, 'price': b['price']});
     return pr;
@@ -381,74 +481,325 @@ extension _Pos on DemoBackend {
     ];
   }
 
-  void _sample(Map<String, dynamic> s, Map<String, dynamic> p, Map<String, dynamic> actor) {
-    Map<String, dynamic> g(String id, String name, int min, int max, List<List<Object>> opts) => {
-          'id': id, 'name': name, 'min': min, 'max': max, 'options': [for (final o in opts) {'id': o[0], 'name': o[1], 'price': o[2]}],
-        };
-    final size = g('size', 'Size', 1, 1, [['r', 'Regular', 0], ['l', 'Large', 1500]]);
-    final extras = g('extras', 'Extras', 0, 3, [['cheese', 'Extra cheese', 1000], ['egg', 'Egg', 800], ['jalapeno', 'Jalapeño', 500]]);
-    final sugar = g('sugar', 'Sugar', 1, 1, [['none', 'No sugar', 0], ['med', 'Medium', 0], ['sweet', 'Sweet', 0]]);
-    final data = <List<Object>>[
-      ['Grills', '#E4572E', [
-        ['Mixed grill plate', 32000, 'KITCHEN', [g('extras', 'Extras', 0, 1, [['cheese', 'Extra cheese', 1000]])]],
-        ['Chicken shish tawook', 21000, 'KITCHEN', [size]],
-        ['Kofta sandwich', 9500, 'KITCHEN', [extras]],
-      ]],
-      ['Egyptian classics', '#F3A712', [
-        ['Koshari', 6500, 'KITCHEN', [size]],
-        ['Ful medames', 4000, 'KITCHEN', [extras]],
-        ["Ta'ameya plate", 4500, 'KITCHEN', <Object>[]],
-        ['Molokhia with rice', 11000, 'KITCHEN', <Object>[]],
-      ]],
-      ['Drinks', '#29335C', [
-        ['Fresh mango juice', 6000, 'BAR', [size]],
-        ['Turkish coffee', 3500, 'BAR', [sugar]],
-        ['Mint tea', 2500, 'BAR', [sugar]],
-        ['Mineral water', 1500, 'NONE', <Object>[]],
-      ]],
-      ['Desserts', '#669BBC', [
-        ['Om Ali', 7500, 'KITCHEN', <Object>[]],
-        ['Basbousa', 5000, 'KITCHEN', <Object>[]],
-      ]],
-    ];
-    for (var ci = 0; ci < data.length; ci++) {
-      final cat = {'id': _id(s, 'c'), 'name': data[ci][0], 'color': data[ci][1], 'sort': ci, 'active': true};
+  /// The same sample catalogs as the backend (assets/samples/`type`.json).
+  Future<void> _sample(Map<String, dynamic> s, Map<String, dynamic> p, Map<String, dynamic> actor) async {
+    final settings = p['settings'] as Map<String, dynamic>;
+    final type = (settings['businessType'] as String).toLowerCase();
+    final data = jsonDecode(await rootBundle.loadString('packages/swntq_core/assets/samples/$type.json')) as Map<String, dynamic>;
+    final cats = (data['categories'] as List).cast<Map<String, dynamic>>();
+    for (var ci = 0; ci < cats.length; ci++) {
+      final cat = {'id': _id(s, 'c'), 'name': cats[ci]['name'], 'color': cats[ci]['color'], 'sort': ci, 'active': true};
       _list(p, 'categories').add(cat);
-      final products = data[ci][2] as List;
+      final products = (cats[ci]['products'] as List).cast<Map<String, dynamic>>();
       for (var pi = 0; pi < products.length; pi++) {
-        final x = products[pi] as List;
-        _list(p, 'products').add({
-          'id': _id(s, 'p'), 'categoryId': cat['id'], 'name': x[0], 'description': null, 'price': x[1], 'station': x[2], 'options': x[3],
-          'available': true, 'online': true, 'trackStock': x[0] == 'Mineral water', 'stockQty': x[0] == 'Mineral water' ? 48 : null,
-          'sort': pi, 'archived': false,
-        });
+        final x = products[pi];
+        final pr = _saveProduct(s, p, actor, null, {
+          'station': 'KITCHEN', 'available': true, 'online': true, ...x, 'categoryId': cat['id'], 'sort': pi,
+        }..remove('batches'));
+        for (final bt in (x['batches'] as List? ?? []).cast<Map<String, dynamic>>()) {
+          final exp = DateTime.now().add(Duration(days: bt['expiresInDays'] as int)).toIso8601String().substring(0, 10);
+          _list(p, 'batches').add({'id': _id(s, 'b'), 'productId': pr['id'], 'batchNo': bt['batchNo'], 'expiresOn': exp, 'qty': bt['qty'], 'receivedAt': _now()});
+        }
+        if (pr['trackBatches'] == true) _syncBatches(p, pr);
       }
     }
     if (_list(p, 'floors').isEmpty) {
-      final hall = {'id': _id(s, 'f'), 'name': 'Main hall', 'sort': 0, 'active': true};
-      final terrace = {'id': _id(s, 'f'), 'name': 'Terrace', 'sort': 1, 'active': true};
-      _list(p, 'floors').addAll([hall, terrace]);
-      for (var i = 1; i <= 8; i++) {
-        _list(p, 'tables').add({
-          'id': _id(s, 't'), 'floorId': hall['id'], 'name': '$i', 'seats': i % 4 == 0 ? 6 : 4, 'shape': i % 3 == 0 ? 'ROUND' : 'SQUARE',
-          'x': 80 + ((i - 1) % 4) * 230, 'y': 90 + ((i - 1) ~/ 4) * 250, 'qr': 'swntq://table/${_id(s, 'Q').toUpperCase()}', 'active': true,
-        });
-      }
-      for (var i = 1; i <= 4; i++) {
-        _list(p, 'tables').add({
-          'id': _id(s, 't'), 'floorId': terrace['id'], 'name': 'T$i', 'seats': 2, 'shape': 'ROUND', 'x': 120 + (i - 1) * 220, 'y': 220,
-          'qr': 'swntq://table/${_id(s, 'Q').toUpperCase()}', 'active': true,
-        });
+      final floors = (data['floors'] as List? ?? []).cast<Map<String, dynamic>>();
+      for (var fi = 0; fi < floors.length; fi++) {
+        final f = {'id': _id(s, 'f'), 'name': floors[fi]['name'], 'sort': fi, 'active': true};
+        _list(p, 'floors').add(f);
+        for (final t in (floors[fi]['tables'] as List).cast<Map<String, dynamic>>()) {
+          _list(p, 'tables').add({...t, 'id': _id(s, 't'), 'floorId': f['id'], 'qr': 'swntq://table/${_id(s, 'Q').toUpperCase()}', 'active': true});
+        }
       }
     }
-    _audit(p, actor, 'SAMPLE_MENU_LOADED', 'menu', null);
+    final staff = (data['staff'] as List? ?? []).cast<Map<String, dynamic>>();
+    for (final st in staff) {
+      if (_list(p, 'staff').any((x) => x['name'] == st['name'])) continue;
+      _list(p, 'staff').add({'id': _id(s, 'st'), 'merchantId': actor['merchantId'], 'name': st['name'], 'role': st['role'], 'pin': '',
+        'active': true, 'wrong': 0, 'bookable': st['bookable'] == true});
+    }
+    if (staff.any((st) => st['bookable'] == true)) {
+      _list(p, 'staff').firstWhere((x) => x['role'] == 'OWNER')['bookable'] = true;
+    }
+    _audit(p, actor, 'SAMPLE_MENU_LOADED', 'menu', null, {'type': settings['businessType']});
+  }
+
+  // ------------------------------------------------------------------ stock
+
+  String _today() => DateTime.now().toUtc().add(const Duration(hours: 2)).toIso8601String().substring(0, 10);
+
+  /// Units on hand that can be sold: for batches, those not expired. Null when not tracked.
+  int? _available(Map<String, dynamic> p, Map<String, dynamic> pr, String key) {
+    if (pr['trackStock'] != true) return null;
+    if ((pr['variants'] as List? ?? []).isNotEmpty) {
+      return ((pr['variants'] as List).cast<Map>().where((v) => v['key'] == key).firstOrNull?['stock'] as int?) ?? 0;
+    }
+    if (pr['trackBatches'] == true) {
+      final today = _today();
+      return _list(p, 'batches').where((b) => b['productId'] == pr['id'] && (b['expiresOn'] as String).compareTo(today) >= 0)
+          .fold<int>(0, (a, b) => a + (b['qty'] as int));
+    }
+    return pr['stockQty'] as int? ?? 0;
+  }
+
+  void _syncBatches(Map<String, dynamic> p, Map<String, dynamic> pr) {
+    final today = _today();
+    pr['stockQty'] = _list(p, 'batches').where((b) => b['productId'] == pr['id'] && (b['expiresOn'] as String).compareTo(today) >= 0)
+        .fold<int>(0, (a, b) => a + (b['qty'] as int));
+  }
+
+  void _setVariant(Map<String, dynamic> pr, String key, int Function(int) f) {
+    for (final v in (pr['variants'] as List).cast<Map>()) {
+      if (v['key'] == key) v['stock'] = f(v['stock'] as int? ?? 0);
+    }
+    pr['stockQty'] = (pr['variants'] as List).fold<int>(0, (a, v) => a + ((v as Map)['stock'] as int? ?? 0));
+  }
+
+  void _move(Map<String, dynamic> p, Map<String, dynamic> pr, String key, String? batchId, int qty, String reason,
+      {String? lineId, int? cost, String? note, Map<String, dynamic>? actor}) {
+    final batch = batchId == null ? null : _list(p, 'batches').where((b) => b['id'] == batchId).firstOrNull;
+    _list(p, 'stockMoves').add({
+      'id': 'mv${_list(p, 'stockMoves').length + 1}', 'productId': pr['id'], 'productName': pr['name'], 'key': key, 'batchId': batchId,
+      'batchNo': batch?['batchNo'], 'qty': qty, 'reason': reason, 'lineId': lineId, 'cost': cost, 'note': note, 'staffName': actor?['name'], 'at': _now(),
+    });
+  }
+
+  void _consume(Map<String, dynamic> p, Map<String, dynamic> o, Map<String, dynamic>? actor) {
+    for (final l in (o['lines'] as List).cast<Map<String, dynamic>>().where((l) => l['voided'] != true)) {
+      final pr = _list(p, 'products').where((x) => x['id'] == l['productId']).firstOrNull;
+      if (pr == null || pr['trackStock'] != true) continue;
+      final units = (l['qty'] as int) * (l['stockUnits'] as int? ?? 1);
+      final key = l['stockKey'] as String? ?? '';
+      if ((pr['variants'] as List? ?? []).isNotEmpty) {
+        _setVariant(pr, key, (q) => max(0, q - units));
+        _move(p, pr, key, null, -units, 'SALE', lineId: l['id'] as String, actor: actor);
+      } else if (pr['trackBatches'] == true) {
+        var left = units;
+        final today = _today();
+        final batches = _list(p, 'batches').where((b) => b['productId'] == pr['id'] && (b['qty'] as int) > 0 && (b['expiresOn'] as String).compareTo(today) >= 0).toList()
+          ..sort((a, b) => (a['expiresOn'] as String).compareTo(b['expiresOn'] as String));
+        for (final b in batches) {
+          if (left == 0) break;
+          final take = min(left, b['qty'] as int);
+          b['qty'] = (b['qty'] as int) - take;
+          _move(p, pr, '', b['id'] as String, -take, 'SALE', lineId: l['id'] as String, actor: actor);
+          left -= take;
+        }
+        _syncBatches(p, pr);
+      } else {
+        pr['stockQty'] = max(0, (pr['stockQty'] as int? ?? 0) - units);
+        _move(p, pr, '', null, -units, 'SALE', lineId: l['id'] as String, actor: actor);
+      }
+    }
+  }
+
+  void _restore(Map<String, dynamic> p, Map<String, dynamic> l, int qty, Map<String, dynamic> actor) {
+    final pr = _list(p, 'products').where((x) => x['id'] == l['productId']).firstOrNull;
+    if (pr == null || pr['trackStock'] != true) return;
+    final units = qty * (l['stockUnits'] as int? ?? 1);
+    final key = l['stockKey'] as String? ?? '';
+    if ((pr['variants'] as List? ?? []).isNotEmpty) {
+      _setVariant(pr, key, (q) => q + units);
+    } else if (pr['trackBatches'] == true) {
+      var left = units;
+      final taken = <String, int>{};
+      for (final mv in _list(p, 'stockMoves').where((mv) => mv['lineId'] == l['id'] && mv['batchId'] != null)) {
+        taken[mv['batchId'] as String] = (taken[mv['batchId']] ?? 0) - (mv['qty'] as int);
+      }
+      for (final e in taken.entries.where((e) => e.value > 0).toList().reversed) {
+        if (left == 0) break;
+        final back = min(left, e.value);
+        final b = _list(p, 'batches').firstWhere((b) => b['id'] == e.key);
+        b['qty'] = (b['qty'] as int) + back;
+        _move(p, pr, '', e.key, back, 'REFUND', lineId: l['id'] as String, actor: actor);
+        left -= back;
+      }
+      _syncBatches(p, pr);
+      return;
+    } else {
+      pr['stockQty'] = (pr['stockQty'] as int? ?? 0) + units;
+    }
+    _move(p, pr, key, null, units, 'REFUND', lineId: l['id'] as String, actor: actor);
+  }
+
+  String _variantName(Map<String, dynamic> pr, String key) {
+    final product = PosProduct(pr);
+    return [
+      for (final part in key.split(','))
+        if (product.options.where((g) => g.id == part.split(':')[0]).firstOrNull?.options.where((o) => o.id == part.split(':').last).firstOrNull
+            case final o?)
+          o.name,
+    ].join(' · ');
+  }
+
+  List<Map<String, dynamic>> _stockItems(Map<String, dynamic> p, {String? only}) {
+    final warn = (p['settings'] as Map)['expiryWarnDays'] as int? ?? 60;
+    final today = _today();
+    final soon = DateTime.parse(today).add(Duration(days: warn)).toIso8601String().substring(0, 10);
+    final cats = {for (final c in _list(p, 'categories')) c['id']: c['name']};
+    final out = <Map<String, dynamic>>[];
+    for (final pr in _list(p, 'products')) {
+      if (pr['trackStock'] != true || pr['archived'] == true || (only != null && pr['id'] != only)) continue;
+      final reorder = pr['reorderLevel'] as int?;
+      Map<String, dynamic> item(String key, String? variantName, String? barcode, int qty, List<Map<String, dynamic>> batches) => {
+            'productId': pr['id'], 'name': pr['name'], 'category': cats[pr['categoryId']], 'unit': pr['unit'] ?? 'EACH', 'key': key,
+            'variantName': variantName, 'barcode': barcode, 'qty': qty, 'reorderLevel': reorder, 'low': reorder != null && qty <= reorder,
+            'batches': batches,
+          };
+      if ((pr['variants'] as List? ?? []).isNotEmpty) {
+        for (final v in (pr['variants'] as List).cast<Map>()) {
+          out.add(item(v['key'] as String, _variantName(pr, v['key'] as String), v['barcode'] as String?, v['stock'] as int? ?? 0, []));
+        }
+      } else {
+        final batches = [
+          for (final b in _list(p, 'batches').where((b) => b['productId'] == pr['id'] && (b['qty'] as int) > 0).toList()
+            ..sort((a, b) => (a['expiresOn'] as String).compareTo(b['expiresOn'] as String)))
+            {
+              'id': b['id'], 'batchNo': b['batchNo'], 'expiresOn': b['expiresOn'], 'qty': b['qty'],
+              'expired': (b['expiresOn'] as String).compareTo(today) < 0,
+              'expiringSoon': (b['expiresOn'] as String).compareTo(today) >= 0 && (b['expiresOn'] as String).compareTo(soon) <= 0,
+            },
+        ];
+        final qty = pr['trackBatches'] == true ? batches.where((b) => b['expired'] != true).fold<int>(0, (a, b) => a + (b['qty'] as int)) : pr['stockQty'] as int? ?? 0;
+        out.add(item('', null, pr['barcode'] as String?, qty, batches));
+      }
+    }
+    return out;
+  }
+
+  Map<String, dynamic> _receive(Map<String, dynamic> s, Map<String, dynamic> p, Map<String, dynamic> actor, Map<String, dynamic> b) {
+    _require(actor, 'MANAGER');
+    final pr = _list(p, 'products').where((x) => x['id'] == b['productId']).firstOrNull ?? (throw _Err(404, 'not_found', 'Product not found'));
+    if (pr['trackStock'] != true) throw _Err(400, 'stock_not_tracked', 'Turn on stock tracking for ${pr['name']} first');
+    final qty = b['qty'] as int? ?? 0;
+    if (qty < 1) throw _Err(400, 'invalid_qty', 'Enter the quantity received');
+    final byVariant = (pr['variants'] as List? ?? []).isNotEmpty;
+    final key = byVariant ? b['key'] as String? ?? '' : '';
+    String? batchId;
+    if (byVariant) {
+      if ((pr['variants'] as List).cast<Map>().every((v) => v['key'] != key)) throw _Err(400, 'invalid_variant', 'Choose the size or colour received');
+      _setVariant(pr, key, (q) => q + qty);
+    } else if (pr['trackBatches'] == true) {
+      final no = (b['batchNo'] as String? ?? '').trim();
+      if (no.isEmpty) throw _Err(400, 'batch_required', 'Enter the batch number');
+      final exp = b['expiresOn'] as String? ?? (throw _Err(400, 'expiry_required', 'Enter the expiry date'));
+      if (exp.compareTo(_today()) <= 0) throw _Err(400, 'expired', 'This batch has already expired');
+      final same = _list(p, 'batches').where((x) => x['productId'] == pr['id'] && x['batchNo'] == no && x['expiresOn'] == exp).firstOrNull;
+      if (same != null) {
+        same['qty'] = (same['qty'] as int) + qty;
+        batchId = same['id'] as String;
+      } else {
+        batchId = _id(s, 'b');
+        _list(p, 'batches').add({'id': batchId, 'productId': pr['id'], 'batchNo': no, 'expiresOn': exp, 'qty': qty, 'receivedAt': _now()});
+      }
+      _syncBatches(p, pr);
+    } else {
+      pr['stockQty'] = (pr['stockQty'] as int? ?? 0) + qty;
+    }
+    _move(p, pr, key, batchId, qty, 'RECEIVE', cost: b['cost'] as int?, note: b['note'] as String?, actor: actor);
+    _audit(p, actor, 'STOCK_RECEIVED', 'product', pr['id'] as String, {'name': pr['name'], 'qty': qty, 'batch': b['batchNo']});
+    return _stockItems(p, only: pr['id'] as String).firstWhere((i) => i['key'] == key);
+  }
+
+  Map<String, dynamic> _adjust(Map<String, dynamic> p, Map<String, dynamic> actor, Map<String, dynamic> b) {
+    _require(actor, 'MANAGER');
+    final reason = b['reason'] as String? ?? 'COUNT';
+    final qty = b['qty'] as int? ?? -1;
+    if (qty < 0) throw _Err(400, 'invalid_qty', 'Enter a quantity');
+    final pr = _list(p, 'products').where((x) => x['id'] == b['productId']).firstOrNull ?? (throw _Err(404, 'not_found', 'Product not found'));
+    final byVariant = (pr['variants'] as List? ?? []).isNotEmpty;
+    final key = byVariant ? b['key'] as String? ?? '' : '';
+    final batch = pr['trackBatches'] == true ? (_list(p, 'batches').where((x) => x['id'] == b['batchId']).firstOrNull ?? (throw _Err(400, 'batch_required', 'Choose the batch'))) : null;
+    final now = byVariant
+        ? ((pr['variants'] as List).cast<Map>().where((v) => v['key'] == key).firstOrNull?['stock'] as int? ?? 0)
+        : batch != null ? batch['qty'] as int : pr['stockQty'] as int? ?? 0;
+    final target = reason == 'COUNT' ? qty : now - qty;
+    if (target < 0) throw _Err(400, 'invalid_qty', 'Only $now on record');
+    if (target != now) {
+      if (byVariant) {
+        _setVariant(pr, key, (_) => target);
+      } else if (batch != null) {
+        batch['qty'] = target;
+        _syncBatches(p, pr);
+      } else {
+        pr['stockQty'] = target;
+      }
+      _move(p, pr, key, batch?['id'] as String?, target - now, reason, note: b['note'] as String?, actor: actor);
+      _audit(p, actor, 'STOCK_ADJUSTED', 'product', pr['id'] as String, {'name': pr['name'], 'from': now, 'to': target, 'reason': reason});
+    }
+    return _stockItems(p, only: pr['id'] as String).firstWhere((i) => i['key'] == key);
+  }
+
+  // ------------------------------------------------------------------ appointments
+
+  DateTime _cairo(String iso) => DateTime.parse(iso).toUtc().add(const Duration(hours: 2));
+
+  Map<String, dynamic> _apptView(Map<String, dynamic> s, Map<String, dynamic> p, Map<String, dynamic> a) {
+    final st = _list(p, 'staff').where((x) => x['id'] == a['staffId']).firstOrNull;
+    final pr = _list(p, 'products').where((x) => x['id'] == a['productId']).firstOrNull;
+    final m = (s['merchants'] as Map)[a['merchantId']] as Map?;
+    return {...a, 'staffName': st?['name'], 'serviceName': pr?['name'], 'price': pr?['price'], 'shopName': m?['name'], 'shopCode': m?['staticQrCode']};
+  }
+
+  Map<String, dynamic> _book(Map<String, dynamic> s, Map<String, dynamic> p, String id, String staffId, String productId, String startsAt,
+      String? customerId, String? name, String? phone, String channel, String? note) {
+    final pr = _list(p, 'products').where((x) => x['id'] == productId && x['archived'] != true).firstOrNull ?? (throw _Err(404, 'not_found', 'Service not found'));
+    if (pr['kind'] != 'SERVICE') throw _Err(400, 'not_a_service', '${pr['name']} is not a service that can be booked');
+    final st = _list(p, 'staff').where((x) => x['id'] == staffId && x['active'] == true).firstOrNull ?? (throw _Err(404, 'not_found', 'Staff member not found'));
+    if (st['bookable'] != true) throw _Err(400, 'not_bookable', 'This staff member does not take appointments');
+    final start = DateTime.parse(startsAt).toUtc();
+    final end = start.add(Duration(minutes: pr['durationMinutes'] as int));
+    final clash = _list(p, 'appointments').any((a) => a['staffId'] == staffId && ['BOOKED', 'ARRIVED'].contains(a['status']) &&
+        DateTime.parse(a['startsAt'] as String).isBefore(end) && DateTime.parse(a['endsAt'] as String).isAfter(start));
+    if (clash) throw _Err(409, 'slot_taken', 'That time overlaps another appointment');
+    final a = {
+      'id': id, 'merchantId': st['merchantId'], 'staffId': staffId, 'productId': productId, 'customerId': customerId, 'customerName': name,
+      'customerPhone': phone, 'startsAt': start.toIso8601String(), 'endsAt': end.toIso8601String(), 'status': 'BOOKED', 'channel': channel,
+      'note': note, 'orderId': null, 'createdAt': _now(),
+    };
+    _list(p, 'appointments').add(a);
+    return a;
+  }
+
+  /// Free start times for a service on a Cairo date, every slot length within opening hours.
+  List<Map<String, dynamic>> _slots(Map<String, dynamic> p, String productId, String date, String? staffId) {
+    final st = (p['settings'] as Map).cast<String, dynamic>();
+    final pr = _list(p, 'products').where((x) => x['id'] == productId).firstOrNull ?? (throw _Err(404, 'not_found', 'Service not found'));
+    final day = DateTime.parse(date);
+    final hours = ((st['openingHours'] as Map? ?? {})['${day.weekday}'] as List?)?.cast<String>();
+    if (hours == null || hours.length != 2) return [];
+    int mins(String hhmm) => int.parse(hhmm.substring(0, 2)) * 60 + int.parse(hhmm.substring(3, 5));
+    final open = mins(hours[0]);
+    var close = mins(hours[1]);
+    if (close <= open) close = 24 * 60;
+    final staff = _list(p, 'staff').where((x) => x['active'] == true && x['bookable'] == true && (staffId == null || x['id'] == staffId)).toList();
+    final length = pr['durationMinutes'] as int? ?? 30;
+    final step = st['slotMinutes'] as int? ?? 30;
+    // Cairo is UTC+2 in the demo.
+    final midnight = DateTime.utc(day.year, day.month, day.day).subtract(const Duration(hours: 2));
+    final soon = DateTime.now().toUtc().add(const Duration(minutes: 15));
+    final out = <Map<String, dynamic>>[];
+    for (var t = open; t + length <= close; t += step) {
+      final start = midnight.add(Duration(minutes: t));
+      final end = start.add(Duration(minutes: length));
+      if (!start.isAfter(soon)) continue;
+      final free = [
+        for (final x in staff)
+          if (!_list(p, 'appointments').any((a) => a['staffId'] == x['id'] && ['BOOKED', 'ARRIVED'].contains(a['status']) &&
+              DateTime.parse(a['startsAt'] as String).isBefore(end) && DateTime.parse(a['endsAt'] as String).isAfter(start)))
+            {'id': x['id'], 'name': x['name']},
+      ];
+      if (free.isNotEmpty) out.add({'startsAt': start.toIso8601String(), 'staff': free});
+    }
+    return out;
   }
 
   // ------------------------------------------------------------------ orders
 
   PosTaxRules _rules(Map<String, dynamic> settings) => PosTaxRules.fromJson(settings);
 
-  ({int unit, List<Map<String, dynamic>> snapshot, String label}) _price(Map<String, dynamic> pr, List<dynamic> chosen) {
+  ({int unit, List<Map<String, dynamic>> snapshot, String label, String key, int units}) _price(Map<String, dynamic> pr, List<dynamic> chosen) {
     final product = PosProduct(pr);
     final picks = [for (final c in chosen) Chosen((c as Map)['group'] as String, c['option'] as String)];
     for (final g in product.options) {
@@ -462,15 +813,35 @@ extension _Pos on DemoBackend {
       if (g == null || g.options.every((o) => o.id != c.option)) throw _Err(400, 'invalid_option', 'Unknown option');
     }
     final r = priceWithOptions(product, picks);
-    return (unit: r.unitPrice, snapshot: r.snapshot, label: r.label);
+    return (unit: r.unitPrice, snapshot: r.snapshot, label: r.label, key: product.stockByVariant ? variantKey(product.options, picks) : '', units: r.units);
   }
 
-  int _reserved(Map<String, dynamic> p, String productId, String exceptOrder) => (p['orders'] as Map).values
+  int _reserved(Map<String, dynamic> p, String productId, String key, String exceptOrder) => (p['orders'] as Map).values
       .cast<Map<String, dynamic>>()
       .where((o) => o['id'] != exceptOrder && ['DRAFT', 'OPEN', 'PLACED', 'SUBMITTED'].contains(o['status']))
       .expand((o) => (o['lines'] as List).cast<Map<String, dynamic>>())
-      .where((l) => l['productId'] == productId && l['voided'] != true)
-      .fold<int>(0, (a, l) => a + (l['qty'] as int));
+      .where((l) => l['productId'] == productId && l['voided'] != true && (l['stockKey'] ?? '') == key)
+      .fold<int>(0, (a, l) => a + (l['qty'] as int) * (l['stockUnits'] as int? ?? 1));
+
+  void _checkStock(Map<String, dynamic> p, Map<String, dynamic> pr, String key, int units, String orderId) {
+    final have = _available(p, pr, key);
+    if (have == null) return;
+    final reserved = _reserved(p, pr['id'] as String, key, orderId);
+    if (have < reserved + units) {
+      final left = max(0, have - reserved);
+      throw _Err(422, 'out_of_stock', left == 0 ? '${pr['name']} is out of stock' : 'Only ${qtyLabel(left, pr['unit'] as String? ?? 'EACH')} of ${pr['name']} left');
+    }
+  }
+
+  void _checkQty(Map<String, dynamic> pr, int qty, bool online) {
+    if (pr['unit'] == 'KG') {
+      final maxG = online ? 20000 : 200000;
+      if (qty < 1 || qty > maxG) throw _Err(400, 'invalid_qty', 'Weight must be 1 g to ${maxG ~/ 1000} kg');
+    } else {
+      final maxQ = online ? 99 : 999;
+      if (qty < 1 || qty > maxQ) throw _Err(400, 'invalid_qty', 'Quantity must be 1 to $maxQ');
+    }
+  }
 
   void _recompute(Map<String, dynamic> p, Map<String, dynamic> o) {
     final lines = (o['lines'] as List).cast<Map<String, dynamic>>().where((l) => l['voided'] != true);
@@ -595,24 +966,31 @@ extension _Pos on DemoBackend {
         final l = lines[i];
         final pr = _list(p, 'products').where((x) => x['id'] == l['productId']).firstOrNull ?? (throw _Err(404, 'not_found', 'Product not found'));
         final qty = l['qty'] as int;
+        _checkQty(pr, qty, false);
         final prev = old[l['id']];
         final added = qty - (prev?['qty'] as int? ?? 0);
         if (added > 0 && (pr['available'] != true || pr['archived'] == true)) throw _Err(422, 'product_unavailable', '${pr['name']} is sold out');
-        if (pr['trackStock'] == true && added > 0 && ((pr['stockQty'] as int?) ?? 0) < _reserved(p, pr['id'] as String, id) + qty) {
-          throw _Err(422, 'out_of_stock', 'Not enough ${pr['name']} in stock');
-        }
         final price = _price(pr, l['options'] as List? ?? []);
+        if (added > 0) _checkStock(p, pr, price.key, qty * price.units, id);
+        final rx = (l['rx'] as String?)?.trim().isNotEmpty == true ? (l['rx'] as String).trim() : prev?['rxRef'] as String?;
+        if (pr['needsPrescription'] == true && rx == null) {
+          throw _Err(422, 'prescription_required', '${pr['name']} needs a prescription: enter the prescription number or doctor');
+        }
+        final unit = pr['unit'] as String? ?? 'EACH';
         final line = prev ?? <String, dynamic>{'id': l['id'], 'productId': pr['id'], 'sentQty': 0, 'refundedQty': 0, 'voided': false};
         line.addAll({
           'name': price.label, 'qty': qty, 'unitPrice': price.unit, 'options': price.snapshot, 'note': l['note'],
-          'discountBps': l['discountBps'] ?? 0, 'total': PosPricing.lineTotal(price.unit, qty, l['discountBps'] as int? ?? 0),
-          'station': pr['station'], 'sort': i, 'sentQty': min(line['sentQty'] as int, qty),
+          'discountBps': l['discountBps'] ?? 0, 'total': PosPricing.lineTotal(price.unit, qty, l['discountBps'] as int? ?? 0, unit),
+          'station': pr['station'], 'sort': i, 'sentQty': min(line['sentQty'] as int, qty), 'unit': unit, 'stockKey': price.key,
+          'stockUnits': price.units, 'rxRef': rx,
         });
+        if (pr['needsPrescription'] == true && prev?['rxRef'] != rx) _audit(p, actor, 'PRESCRIPTION_ITEM', 'order', id, {'product': pr['name'], 'rx': rx});
         if (prev == null) (o['lines'] as List).add(line);
       }
       (o['lines'] as List).sort((a, b) => ((a as Map)['sort'] as int? ?? 0).compareTo((b as Map)['sort'] as int? ?? 0));
       if (voids.isNotEmpty) _ticket(s, p, o, voids);
-      o.addAll({'service': service, 'tableId': tableId, 'guests': b['guests'] ?? o['guests'], 'note': b['note'], 'discountBps': b['discountBps'] ?? 0});
+      o.addAll({'service': service, 'tableId': tableId, 'guests': b['guests'] ?? o['guests'], 'note': b['note'], 'discountBps': b['discountBps'] ?? 0,
+        'customerName': b['customerName'] ?? o['customerName']});
       o['version'] = (o['version'] as int) + 1;
       _recompute(p, o);
       if ((o['total'] as int) < (o['paid'] as int)) throw _Err(422, 'below_paid', 'The order total cannot go below what was already paid');
@@ -649,14 +1027,14 @@ extension _Pos on DemoBackend {
           if (qty < 1 || qty > (l['qty'] as int)) throw _Err(400, 'invalid_qty', 'Cannot move $qty of ${l['name']}');
           final sentMoved = min(qty, l['sentQty'] as int);
           final moved = {...l, 'id': qty == l['qty'] ? l['id'] : _id(s, 'l'), 'qty': qty, 'sentQty': sentMoved,
-            'total': PosPricing.lineTotal(l['unitPrice'] as int, qty, l['discountBps'] as int)};
+            'total': PosPricing.lineTotal(l['unitPrice'] as int, qty, l['discountBps'] as int, l['unit'] as String? ?? 'EACH')};
           (n['lines'] as List).add(moved);
           if (qty == l['qty']) {
             lines.remove(l);
           } else {
             l['qty'] = (l['qty'] as int) - qty;
             l['sentQty'] = (l['sentQty'] as int) - sentMoved;
-            l['total'] = PosPricing.lineTotal(l['unitPrice'] as int, l['qty'] as int, l['discountBps'] as int);
+            l['total'] = PosPricing.lineTotal(l['unitPrice'] as int, l['qty'] as int, l['discountBps'] as int, l['unit'] as String? ?? 'EACH');
           }
         }
         orders[n['id'] as String] = n;
@@ -693,6 +1071,25 @@ extension _Pos on DemoBackend {
         _audit(p, actor, 'PAYMENT_CASH', 'order', id, {'amount': amount, 'tendered': tendered});
         _finalize(s, p, o, actor);
         return view();
+      case 'credit':
+        if ((o['payments'] as List).any((x) => (x as Map)['id'] == b['id'])) return view();
+        needOpen();
+        if (lines.every((l) => l['voided'] == true)) throw _Err(400, 'order_empty', 'Add items first');
+        final session = _openSession(p, actor) ?? (throw _Err(422, 'session_required', 'Open your cash drawer (session) first'));
+        final code = (b['code'] as String? ?? '').trim().toUpperCase();
+        final credit = _list(p, 'credits').where((c) => c['code'] == code).firstOrNull ?? (throw _Err(404, 'not_found', 'Store credit not found'));
+        if ((credit['balance'] as int) == 0) throw _Err(422, 'credit_used', 'This store credit is used up');
+        final due = (o['total'] as int) - (o['paid'] as int);
+        final amount = b['amount'] as int? ?? min(due, credit['balance'] as int);
+        if (amount <= 0 || amount > due || amount > (credit['balance'] as int)) throw _Err(400, 'invalid_amount', 'Use up to the credit balance and the amount due');
+        credit['balance'] = (credit['balance'] as int) - amount;
+        (o['payments'] as List).add({'id': b['id'], 'method': 'CREDIT', 'amount': amount, 'tendered': null, 'change': null, 'staffName': actor['name'],
+          'at': _now(), 'sessionId': session['id'], 'creditCode': code});
+        o['paid'] = (o['paid'] as int) + amount;
+        o['sessionId'] ??= session['id'];
+        _audit(p, actor, 'PAYMENT_CREDIT', 'order', id, {'amount': amount, 'credit': code});
+        _finalize(s, p, o, actor);
+        return view();
       case 'qr':
         needOpen();
         if (lines.every((l) => l['voided'] == true)) throw _Err(400, 'order_empty', 'Add items first');
@@ -722,14 +1119,21 @@ extension _Pos on DemoBackend {
           final qty = r['qty'] as int;
           if (qty < 1 || qty > (l['qty'] as int) - (l['refundedQty'] as int)) throw _Err(400, 'invalid_qty', 'Cannot refund $qty of ${l['name']}');
           final sub = o['subtotal'] as int;
-          amount += sub == 0 ? 0 : ((PosPricing.lineTotal(l['unitPrice'] as int, qty, l['discountBps'] as int) * (o['total'] as int) + sub ~/ 2) / sub).floor();
+          amount += sub == 0 ? 0 : ((PosPricing.lineTotal(l['unitPrice'] as int, qty, l['discountBps'] as int, l['unit'] as String? ?? 'EACH') * (o['total'] as int) + sub ~/ 2) / sub).floor();
         }
         if (rl.isEmpty) amount = b['amount'] as int? ?? (throw _Err(400, 'nothing_to_refund', 'Choose items or an amount'));
         amount = min(amount, (o['paid'] as int) - (o['refunded'] as int));
         if (amount <= 0) throw _Err(422, 'refund_too_large', 'Nothing left to refund on this order');
         final method = b['method'] as String? ?? 'CASH';
         String? sessionId;
-        if (method == 'CASH') {
+        String? creditCode;
+        if (!['CASH', 'SWNTQ', 'CREDIT'].contains(method)) throw _Err(400, 'invalid_method', 'Refund by CASH, SWNTQ or CREDIT');
+        if (method == 'CREDIT') {
+          const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+          final r = Random();
+          creditCode = 'CR-${List.generate(8, (_) => alphabet[r.nextInt(alphabet.length)]).join()}';
+          _list(p, 'credits').add({'code': creditCode, 'amount': amount, 'balance': amount, 'orderId': id, 'createdAt': _now()});
+        } else if (method == 'CASH') {
           final session = _openSession(p, actor) ?? (throw _Err(422, 'session_required', 'Open your cash drawer (session) first'));
           if (_expected(p, session) < amount) throw _Err(422, 'drawer_short', 'There is not enough cash in the drawer');
           sessionId = session['id'] as String;
@@ -744,10 +1148,11 @@ extension _Pos on DemoBackend {
         for (final r in rl) {
           final l = lines.firstWhere((x) => x['id'] == r['lineId']);
           l['refundedQty'] = (l['refundedQty'] as int) + (r['qty'] as int);
+          _restore(p, l, r['qty'] as int, actor);
         }
         (o['refunds'] as List).add({
           'id': b['id'], 'creditNoteNo': _next(p, 'CREDIT_NOTE'), 'method': method, 'amount': amount, 'reason': b['reason'],
-          'staffName': actor['name'], 'at': _now(), 'sessionId': sessionId,
+          'staffName': actor['name'], 'at': _now(), 'sessionId': sessionId, 'creditCode': creditCode,
         });
         o['refunded'] = (o['refunded'] as int) + amount;
         _audit(p, actor, 'REFUND', 'order', id, {'amount': amount, 'method': method, 'reason': b['reason'], 'approvedBy': approver['name']});
@@ -786,10 +1191,7 @@ extension _Pos on DemoBackend {
     final session = o['sessionId'] == null ? null : _list(p, 'sessions').where((x) => x['id'] == o['sessionId']).firstOrNull;
     o.addAll({'status': 'PAID', 'receiptNo': _next(p, 'RECEIPT'), 'paidAt': _now(),
       'businessDate': session?['businessDate'] ?? _businessDate(p['settings'] as Map<String, dynamic>)});
-    for (final l in lines.where((l) => l['voided'] != true)) {
-      final pr = _list(p, 'products').where((x) => x['id'] == l['productId']).firstOrNull;
-      if (pr != null && pr['trackStock'] == true) pr['stockQty'] = max(0, ((pr['stockQty'] as int?) ?? 0) - (l['qty'] as int));
-    }
+    _consume(p, o, actor);
     _audit(p, actor, 'ORDER_PAID', 'order', o['id'] as String, {'receipt': o['receiptNo'], 'total': o['total']});
     _notice(s, o['merchantId'] as String, 'tables', {'orderId': o['id']});
   }
@@ -893,6 +1295,8 @@ extension _Pos on DemoBackend {
       'expectedCash': x['expectedCash'] ?? _expected(p, x), 'moves': moves,
       'topProducts': (top.values.toList()..sort((a, b) => (b['total'] as int).compareTo(a['total'] as int))).take(10).toList(),
       'voids': orders.expand((o) => (o['lines'] as List).cast<Map>()).where((l) => l['voided'] == true).length,
+      'creditSales': sumPay('CREDIT'),
+      'creditRefunds': orders.expand((o) => (o['refunds'] as List).cast<Map>()).where((e) => e['method'] == 'CREDIT').fold<int>(0, (a, e) => a + (e['amount'] as int)),
     };
   }
 
@@ -935,15 +1339,16 @@ extension _Pos on DemoBackend {
 
   // ------------------------------------------------------------------ customer app
 
-  Future<Object?> _shopRoute(String method, String path, Map<String, dynamic>? b, Map<String, dynamic> s, Map<String, dynamic> u) async {
+  Future<Object?> _shopRoute(String method, String path, Map<String, String> q, Map<String, dynamic>? b, Map<String, dynamic> s, Map<String, dynamic> u) async {
     final merchants = (s['merchants'] as Map).values.cast<Map<String, dynamic>>();
     bool isOpen(Map<String, dynamic> settings) => _isOpen(settings);
     if (method == 'GET' && path == '/v1/shops') {
       return [
         for (final m in merchants)
           if ((_pos(s, m['id'] as String)['settings'] as Map)['onlineOrdering'] == true)
-            {'id': m['id'], 'name': m['name'], 'category': m['category'], 'code': m['staticQrCode'],
-              'open': isOpen((_pos(s, m['id'] as String)['settings'] as Map).cast())},
+            {'id': m['id'], 'name': m['name'], 'category': (_pos(s, m['id'] as String)['settings'] as Map)['businessType'], 'code': m['staticQrCode'],
+              'open': isOpen((_pos(s, m['id'] as String)['settings'] as Map).cast()),
+              'booking': (_pos(s, m['id'] as String)['settings'] as Map)['useAppointments'] == true},
       ];
     }
     if (method == 'POST' && path == '/v1/shops/table') {
@@ -960,9 +1365,60 @@ extension _Pos on DemoBackend {
       final p = _pos(s, m['id'] as String);
       final st = (p['settings'] as Map).cast<String, dynamic>();
       if (st['onlineOrdering'] != true) throw _Err(404, 'not_found', 'Shop not found');
-      return {'id': m['id'], 'name': m['name'], 'category': m['category'], 'code': m['staticQrCode'], 'open': isOpen(st),
+      return {'id': m['id'], 'name': m['name'], 'category': st['businessType'], 'code': m['staticQrCode'], 'open': isOpen(st),
+        'booking': st['useAppointments'] == true, 'slotMinutes': st['slotMinutes'], 'useTables': st['useTables'],
         'openingHours': st['openingHours'], 'pricesIncludeTax': st['pricesIncludeTax'], 'taxBps': st['taxBps'], 'serviceBps': st['serviceBps'],
         'menu': _menu(p, onlineOnly: true)};
+    }
+    final slots = RegExp(r'^/v1/shops/([^/]+)/slots$').firstMatch(path);
+    if (method == 'GET' && slots != null) {
+      final m = _merchantByCode(s, slots.group(1)!) ?? (throw _Err(404, 'not_found', 'Shop not found'));
+      return _slots(_pos(s, m['id'] as String), q['productId']!, q['date']!, q['staffId']);
+    }
+    Iterable<(Map<String, dynamic>, Map<String, dynamic>)> myBookings() sync* {
+      for (final m in merchants) {
+        final p = _pos(s, m['id'] as String);
+        for (final a in _list(p, 'appointments')) {
+          if (a['customerId'] == u['id']) yield (p, a);
+        }
+      }
+    }
+    if (method == 'GET' && path == '/v1/bookings') {
+      final all = myBookings().toList()..sort((a, b) => (b.$2['startsAt'] as String).compareTo(a.$2['startsAt'] as String));
+      return [for (final (p, a) in all) _apptView(s, p, a)];
+    }
+    if (method == 'POST' && path == '/v1/bookings') {
+      final id = b!['id'] as String;
+      for (final (p, a) in myBookings()) {
+        if (a['id'] == id) return _apptView(s, p, a);
+      }
+      final m = _merchantByCode(s, b['merchantCode'] as String? ?? '') ?? (throw _Err(404, 'not_found', 'Shop not found'));
+      final p = _pos(s, m['id'] as String);
+      final st = (p['settings'] as Map).cast<String, dynamic>();
+      if (st['onlineOrdering'] != true || st['useAppointments'] != true) throw _Err(422, 'booking_off', 'This shop does not take bookings in the app');
+      final startsAt = DateTime.parse(b['startsAt'] as String).toUtc().toIso8601String();
+      final date = _cairo(startsAt).toIso8601String().substring(0, 10);
+      final free = _slots(p, b['productId'] as String, date, b['staffId'] as String?)
+          .where((x) => DateTime.parse(x['startsAt'] as String).isAtSameMomentAs(DateTime.parse(startsAt))).firstOrNull;
+      if (free == null) throw _Err(409, 'slot_taken', 'That time is no longer free. Choose another');
+      final staffId = b['staffId'] as String? ?? ((free['staff'] as List).first as Map)['id'] as String;
+      final a = _book(s, p, id, staffId, b['productId'] as String, startsAt, u['id'] as String, u['fullName'] as String?, u['phone'] as String?,
+          'ONLINE', b['note'] as String?);
+      _audit(p, null, 'APPOINTMENT_BOOKED', 'appointment', id, {'channel': 'ONLINE'});
+      _notice(s, m['id'] as String, 'appointments', {'appointmentId': id});
+      _save(s);
+      return _apptView(s, p, a);
+    }
+    final bk = RegExp(r'^/v1/bookings/([^/]+)/cancel$').firstMatch(path);
+    if (method == 'POST' && bk != null) {
+      final found = myBookings().where((e) => e.$2['id'] == bk.group(1)).firstOrNull ?? (throw _Err(404, 'not_found', 'Booking not found'));
+      final (p, a) = found;
+      if (a['status'] != 'BOOKED') throw _Err(409, 'appointment_closed', 'This booking is ${(a['status'] as String).toLowerCase()}');
+      a['status'] = 'CANCELLED';
+      _audit(p, null, 'APPOINTMENT_CANCELLED', 'appointment', a['id'] as String, {'by': 'customer'});
+      _notice(s, a['merchantId'] as String, 'appointments', {'appointmentId': a['id']});
+      _save(s);
+      return _apptView(s, p, a);
     }
     Iterable<(Map<String, dynamic>, Map<String, dynamic>)> mine() sync* {
       for (final m in merchants) {
@@ -1008,15 +1464,17 @@ extension _Pos on DemoBackend {
         final pr = _list(p, 'products').where((x) => x['id'] == l['productId'] && x['online'] == true && x['archived'] != true).firstOrNull ??
             (throw _Err(404, 'not_found', 'Product not found'));
         if (pr['available'] != true) throw _Err(422, 'product_unavailable', '${pr['name']} is sold out');
+        if (pr['needsPrescription'] == true) throw _Err(422, 'prescription_required', '${pr['name']} needs a prescription: buy it at the pharmacy');
+        if (pr['kind'] == 'SERVICE' && st['useAppointments'] == true) throw _Err(422, 'book_instead', 'Book ${pr['name']} instead');
         final qty = l['qty'] as int;
-        if (pr['trackStock'] == true && ((pr['stockQty'] as int?) ?? 0) < _reserved(p, pr['id'] as String, id) + qty) {
-          throw _Err(422, 'out_of_stock', 'Not enough ${pr['name']} in stock');
-        }
+        _checkQty(pr, qty, true);
         final price = _price(pr, l['options'] as List? ?? []);
+        _checkStock(p, pr, price.key, qty * price.units, id);
+        final unit = pr['unit'] as String? ?? 'EACH';
         (o['lines'] as List).add({
           'id': _id(s, 'l'), 'productId': pr['id'], 'name': price.label, 'qty': qty, 'unitPrice': price.unit, 'options': price.snapshot,
-          'note': l['note'], 'discountBps': 0, 'total': PosPricing.lineTotal(price.unit, qty, 0), 'sentQty': 0, 'refundedQty': 0,
-          'station': pr['station'], 'voided': false, 'sort': i,
+          'note': l['note'], 'discountBps': 0, 'total': PosPricing.lineTotal(price.unit, qty, 0, unit), 'sentQty': 0, 'refundedQty': 0,
+          'station': pr['station'], 'voided': false, 'sort': i, 'unit': unit, 'stockKey': price.key, 'stockUnits': price.units,
         });
       }
       _recompute(p, o);

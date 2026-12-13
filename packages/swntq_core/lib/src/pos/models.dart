@@ -2,13 +2,55 @@ import 'pricing.dart';
 
 /// Menu, floor plan and order shapes, as the backend's /v1/pos API serves them.
 
+/// [units]: stock units one of these takes (pharmacy: a box = 3 strips).
 class OptionChoice {
-  OptionChoice(this.id, this.name, this.price);
-  factory OptionChoice.fromJson(Map<String, dynamic> j) => OptionChoice(j['id'] as String, j['name'] as String, j['price'] as int? ?? 0);
+  OptionChoice(this.id, this.name, this.price, [this.units = 1]);
+  factory OptionChoice.fromJson(Map<String, dynamic> j) =>
+      OptionChoice(j['id'] as String, j['name'] as String, j['price'] as int? ?? 0, j['units'] as int? ?? 1);
   final String id;
-  final String name;
-  final int price;
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'price': price};
+  String name;
+  int price;
+  int units;
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'price': price, if (units != 1) 'units': units};
+}
+
+/// The business types a merchant picks at sign-up. Each sets up the register differently.
+const businessTypes = ['RESTAURANT', 'CAFE', 'GROCERY', 'PHARMACY', 'RETAIL', 'SERVICES', 'OTHER'];
+
+/// "1.250 kg" for weighed items (quantities in grams), the plain count otherwise.
+String qtyLabel(int qty, String unit) {
+  if (unit != 'KG') return '$qty';
+  final kg = qty / 1000;
+  return '${kg.toStringAsFixed(qty % 1000 == 0 ? 0 : (qty % 100 == 0 ? 1 : 3))} kg';
+}
+
+/// "size:m,colour:black": the chosen variant options in the product's group order (the key of its variant stock).
+String variantKey(List<OptionGroup> groups, List<Chosen> chosen) => [
+      for (final g in groups.where((g) => g.isVariant))
+        if (chosen.where((c) => c.group == g.id).firstOrNull case final c?) '${g.id}:${c.option}',
+    ].join(',');
+
+/// What a scanned code is: a product (and its variant), or a weighed item from a scale label.
+/// Scale labels (EAN-13 starting with 2): "2" + 6-digit item code + 5-digit grams + check digit; the product's barcode is
+/// the first 7 digits.
+({PosProduct product, String? variantKey, int? grams})? lookupBarcode(PosMenu menu, String raw) {
+  final code = raw.trim();
+  if (code.isEmpty) return null;
+  for (final p in menu.products) {
+    if (p.archived) continue;
+    if (p.barcode == code) return (product: p, variantKey: null, grams: null);
+    for (final v in p.variants) {
+      if (v['barcode'] == code) return (product: p, variantKey: v['key'] as String, grams: null);
+    }
+  }
+  if (RegExp(r'^2\d{12}$').hasMatch(code)) {
+    final prefix = code.substring(0, 7);
+    final grams = int.parse(code.substring(7, 12));
+    for (final p in menu.products) {
+      if (!p.archived && p.isWeighed && p.barcode == prefix && grams > 0) return (product: p, variantKey: null, grams: grams);
+    }
+  }
+  return null;
 }
 
 /// A variant group (choose exactly one, e.g. size) or a modifier group (choose up to [max], e.g. extras).
@@ -51,8 +93,29 @@ class PosProduct {
   int? get stockQty => json['stockQty'] as int?;
   bool get archived => json['archived'] as bool? ?? false;
   String? get barcode => json['barcode'] as String?;
+  String? get sku => json['sku'] as String?;
   List<OptionGroup> get options => [for (final g in (json['options'] as List? ?? [])) OptionGroup.fromJson((g as Map).cast())];
   bool get hasOptions => (json['options'] as List? ?? []).isNotEmpty;
+  /// GOOD or SERVICE (has a duration and can be booked).
+  String get kind => json['kind'] as String? ?? 'GOOD';
+  bool get isService => kind == 'SERVICE';
+  /// EACH, or KG: sold by weight, price per kg, quantities in grams.
+  String get unit => json['unit'] as String? ?? 'EACH';
+  bool get isWeighed => unit == 'KG';
+  bool get trackBatches => json['trackBatches'] as bool? ?? false;
+  bool get needsPrescription => json['needsPrescription'] as bool? ?? false;
+  int? get reorderLevel => json['reorderLevel'] as int?;
+  int? get durationMinutes => json['durationMinutes'] as int?;
+  /// Stock and barcode per variant combination: [{key, barcode, stock}].
+  List<Map<String, dynamic>> get variants => [for (final v in (json['variants'] as List? ?? [])) (v as Map).cast<String, dynamic>()];
+  bool get stockByVariant => trackStock && variants.isNotEmpty;
+  /// Stock left for the variant [key] (or the product), null when not tracked.
+  int? stockFor(String key) {
+    if (!trackStock) return null;
+    if (stockByVariant) return variants.where((v) => v['key'] == key).firstOrNull?['stock'] as int? ?? 0;
+    return stockQty ?? 0;
+  }
+  bool get lowStock => trackStock && reorderLevel != null && (stockQty ?? 0) <= reorderLevel!;
 }
 
 class PosMenu {
@@ -79,8 +142,9 @@ class Chosen {
 }
 
 /// Unit price and label of a product with its chosen options (same rules as the server).
-({int unitPrice, String label, List<Map<String, dynamic>> snapshot}) priceWithOptions(PosProduct p, List<Chosen> chosen) {
+({int unitPrice, String label, List<Map<String, dynamic>> snapshot, int units}) priceWithOptions(PosProduct p, List<Chosen> chosen) {
   var unit = p.price;
+  var units = 1;
   final variants = <String>[];
   final snapshot = <Map<String, dynamic>>[];
   for (final g in p.options) {
@@ -88,18 +152,19 @@ class Chosen {
       final o = g.options.where((o) => o.id == c.option).firstOrNull;
       if (o == null) continue;
       unit += o.price;
+      units *= o.units;
       snapshot.add({'group': g.id, 'groupName': g.name, 'option': o.id, 'name': o.name, 'price': o.price, 'variant': g.isVariant});
       if (g.isVariant) variants.add(o.name);
     }
   }
-  return (unitPrice: unit, label: variants.isEmpty ? p.name : '${p.name} (${variants.join(', ')})', snapshot: snapshot);
+  return (unitPrice: unit, label: variants.isEmpty ? p.name : '${p.name} (${variants.join(', ')})', snapshot: snapshot, units: units);
 }
 
 /// A line on the device's copy of an order.
 class DraftLine {
   DraftLine({required this.id, required this.productId, required this.name, required this.unitPrice, this.qty = 1,
       this.options = const [], this.optionLabels = const [], this.note, this.discountBps = 0, this.sentQty = 0, this.voided = false,
-      this.station = 'KITCHEN', this.refundedQty = 0});
+      this.station = 'KITCHEN', this.refundedQty = 0, this.unit = 'EACH', this.rx});
   final String id;
   final String productId;
   String name;
@@ -113,13 +178,19 @@ class DraftLine {
   int refundedQty;
   bool voided;
   String station;
+  /// EACH or KG (then [qty] is grams and [unitPrice] is per kg).
+  String unit;
+  /// Prescription reference for prescription items.
+  String? rx;
 
-  int get total => PosPricing.lineTotal(unitPrice, qty, discountBps);
+  int get total => PosPricing.lineTotal(unitPrice, qty, discountBps, unit);
+  bool get weighed => unit == 'KG';
+  String get qtyText => qtyLabel(qty, unit);
   bool get unsent => qty > sentQty;
 
   Map<String, dynamic> toInput() => {
         'id': id, 'productId': productId, 'qty': qty, 'options': [for (final o in options) o.toJson()],
-        if (note != null && note!.isNotEmpty) 'note': note, 'discountBps': discountBps,
+        if (note != null && note!.isNotEmpty) 'note': note, 'discountBps': discountBps, 'rx': ?rx,
       };
 
   factory DraftLine.fromJson(Map<String, dynamic> j) {
@@ -130,6 +201,7 @@ class DraftLine {
       optionLabels: [for (final o in opts) if (o['variant'] != true) o['name'] as String],
       note: j['note'] as String?, discountBps: j['discountBps'] as int? ?? 0, sentQty: j['sentQty'] as int? ?? 0,
       voided: j['voided'] as bool? ?? false, station: j['station'] as String? ?? 'KITCHEN', refundedQty: j['refundedQty'] as int? ?? 0,
+      unit: j['unit'] as String? ?? 'EACH', rx: j['rxRef'] as String?,
     );
   }
 }
