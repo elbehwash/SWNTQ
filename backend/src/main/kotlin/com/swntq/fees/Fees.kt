@@ -6,6 +6,9 @@ import org.springframework.format.annotation.DateTimeFormat
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Service
 import org.springframework.web.bind.annotation.GetMapping
+import com.swntq.console.AuditLog
+import com.swntq.console.consoleCaller
+import jakarta.servlet.http.HttpServletRequest
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
@@ -113,7 +116,12 @@ data class NewFeeRule(
 
 @RestController
 @RequestMapping("/v1/admin/fees")
-class FeeController(private val fees: FeeService) {
+class FeeController(private val fees: FeeService, private val audit: AuditLog) {
     @GetMapping fun list() = fees.all()
-    @PostMapping fun add(@RequestBody body: NewFeeRule) = fees.add(body)
+    @PostMapping fun add(@RequestBody body: NewFeeRule, req: HttpServletRequest) = fees.add(body).also {
+        audit.record(consoleCaller(req), "FEE_RULE_ADDED", "fee:${body.code}", mapOf(
+            "rateBps" to body.rateBps.toPlainString(), "fixed" to body.fixedAmount, "min" to body.minAmount, "max" to body.maxAmount,
+            "taxBps" to body.taxBps.toPlainString(), "from" to body.effectiveFrom.toString(), "note" to body.note,
+        ))
+    }
 }

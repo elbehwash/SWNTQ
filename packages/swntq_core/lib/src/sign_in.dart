@@ -47,6 +47,8 @@ class _SignInFlowState extends State<SignInFlow> {
         child: ListView(
           padding: const EdgeInsets.all(24),
           children: [
+            const Center(child: SwntqLogo(height: 88)),
+            const SizedBox(height: 28),
             if (_step == _Step.phone) ...[
               Text(s.t('signin.title'), style: Theme.of(context).textTheme.headlineSmall),
               const SizedBox(height: 24),

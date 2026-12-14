@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:swntq_core/swntq_core.dart';
 
 import 'scan.dart';
+import 'shops.dart';
 import 'topup.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -49,7 +50,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final balance = _wallet?['balance'] as int?;
     return Scaffold(
       appBar: AppBar(
-        title: Text(s.t('app.customer')),
+        title: Semantics(label: s.t('app.customer'), child: const ExcludeSemantics(child: SwntqLogo(height: 34))),
         actions: [
           IconButton(
             tooltip: s.t('common.signout'),
@@ -102,6 +103,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ]),
+            const SizedBox(height: 12),
+            Card(
+              color: Theme.of(context).colorScheme.secondaryContainer,
+              child: ListTile(
+                key: const Key('order-food'),
+                leading: const Icon(Icons.storefront),
+                title: Text(tr(context, 'Shops: order and book', 'المحلات: اطلب واحجز')),
+                subtitle: Text(tr(context, 'Restaurants, cafés, grocery, pharmacies, shops and services', 'مطاعم وكافيهات وبقالة وصيدليات ومحلات وخدمات')),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _open(ShopsScreen(api: widget.api, egyptPost: _wallet?['egyptPost'] as Map<String, dynamic>?)),
+              ),
+            ),
             const SizedBox(height: 12),
             Card(
               child: ListTile(

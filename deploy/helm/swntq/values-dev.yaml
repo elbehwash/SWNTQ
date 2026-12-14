@@ -31,6 +31,16 @@ web:
   enabled: false               # set true after `deploy/local/build-images.sh --web`
   image:
     tag: dev
+console:
+  enabled: false               # set true after building swntq/admin-console:dev (apps/admin-console/Dockerfile)
+  image:
+    tag: dev
+  hostname: admin.swntq.localhost
+  createDevBootstrap: true
+  gateway:
+    port: 8090
+    tls:
+      enabled: false
 gateway:
   hostnames:
     api: api.swntq.localhost

@@ -16,6 +16,17 @@ gateway:
   hostnames:
     api: api.swntq.example     # set to your domain
     web: office.swntq.example
+  # partner.allowedCIDRs (Egypt Post's source addresses) must be set in values-site.yaml; the install stops without it.
+console:
+  hostname: admin.swntq.internal   # internal DNS only, pointing at the internal gateway address 10.20.41.2
+  replicas: 2
+  gateway:
+    tls:
+      secretName: swntq-admin-tls  # certificate from your internal CA, created in install Stage 6
+  # Staff office VLAN and staff VPN only (set to your real ranges in values-site.yaml).
+  allowedCIDRs:
+    - 10.20.80.0/24
+    - 10.99.0.0/24
 postgres:
   nodeSelector: { swntq.com/role: database }
   tolerations:

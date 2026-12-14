@@ -1,7 +1,9 @@
 package com.swntq.platform
 
 import com.swntq.notifications.MerchantEventHub
+import com.swntq.notifications.PosNoticeRelay
 import com.swntq.payments.PaymentCompleted
+import com.swntq.pos.PosNotice
 import org.apache.kafka.clients.admin.NewTopic
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -28,6 +30,37 @@ class KafkaTopics {
     @Bean
     fun paymentCompletedTopic(): NewTopic = TopicBuilder.name(kafkaTopic("payment.completed")).partitions(12)
         .config("retention.ms", TimeUnit.DAYS.toMillis(7).toString()).build()
+
+    /** POS screen refresh signals (orders, kitchen, tables). No money: short retention, sent straight after commit. */
+    @Bean
+    fun posNoticeTopic(): NewTopic = TopicBuilder.name(POS_NOTICE_TOPIC).partitions(12)
+        .config("retention.ms", TimeUnit.HOURS.toMillis(1).toString()).build()
+}
+
+const val POS_NOTICE_TOPIC = "swntq.pos.notice"
+
+/**
+ * POS notices (new online order, kitchen ticket, table change) for every API pod: the kitchen screen and the till of
+ * one shop are often connected to different pods. Published after the change commits; each pod reads the topic in its
+ * own consumer group and pushes to the devices connected to it. A lost notice only delays a screen refresh.
+ */
+@Component
+@ConditionalOnProperty(name = ["swntq.kafka.enabled"], havingValue = "true")
+class KafkaPosNotices(
+    private val kafka: KafkaTemplate<String, String>,
+    private val hub: MerchantEventHub,
+    private val json: ObjectMapper,
+) : PosNoticeRelay {
+    override fun publish(e: PosNotice) {
+        kafka.send(POS_NOTICE_TOPIC, e.merchantId.toString(), json.writeValueAsString(e))
+    }
+
+    @KafkaListener(
+        topics = [POS_NOTICE_TOPIC],
+        groupId = "\${swntq.kafka.broadcast-group}-pos",
+        properties = ["auto.offset.reset=latest"],
+    )
+    fun onNotice(payload: String) = hub.deliverPos(json.readValue(payload, PosNotice::class.java))
 }
 
 /**

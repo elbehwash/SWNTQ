@@ -25,3 +25,6 @@ swntq:
     anonymous-per-ip-per-minute: 100000
     user-per-minute: 100000
     payments-per-user-per-minute: 100000
+  console:
+    bootstrap-email: first.admin@swntq.test
+    bootstrap-password: Bootstrap-Pass-2026!

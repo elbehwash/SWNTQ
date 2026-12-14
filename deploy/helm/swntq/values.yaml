@@ -30,7 +30,8 @@ backend:
     RL_OTP_PHONE_DAY: 10
     RL_OTP_IP_HOUR: 30
   extraEnv: []
-  # Secret with JWT_SECRET, DATA_KEY, LOOKUP_PEPPER, EGYPT_POST_HMAC_SECRET.
+  # Secret with JWT_SECRET, DATA_KEY, LOOKUP_PEPPER, EGYPT_POST_HMAC_SECRET and CONFIG_KEY (encrypts integration keys
+  # and authenticator seeds; 32 random bytes, base64), plus REDIS_PASSWORD when Valkey is used.
   # In staging and prod it is written by External Secrets from Vault (step 4); the chart never holds real secrets.
   existingSecret: swntq-backend
   # dev only: let the chart create the secret above with throwaway values.
@@ -69,6 +70,37 @@ web:
     requests: { cpu: 50m, memory: 32Mi }
     limits: { memory: 64Mi }
 
+# Back-office console for SWNTQ staff (Egypt Post and later integrations). INTERNAL ONLY: it gets its own gateway
+# on an internal address; the public gateway answers 404 to the console API paths (/v1/admin/, /v1/console-auth/).
+console:
+  enabled: true
+  image:
+    repository: swntq/admin-console
+    tag: ""
+    digest: ""
+  replicas: 2
+  resources:
+    requests: { cpu: 50m, memory: 32Mi }
+    limits: { memory: 64Mi }
+  hostname: admin.swntq.internal
+  # Secret with CONSOLE_BOOTSTRAP_EMAIL and CONSOLE_BOOTSTRAP_PASSWORD. Used once, to create the first admin when
+  # there is none. Delete the Secret after the first sign-in.
+  bootstrapSecret: swntq-console-bootstrap
+  # dev/PoC only: create the bootstrap Secret with this email and a random password.
+  createDevBootstrap: false
+  devBootstrapEmail: admin@swntq.local
+  gateway:
+    create: true
+    name: swntq-internal
+    className: envoy-internal  # its own Envoy with an address on the internal network (deploy/platform/gateway.yaml)
+    port: 443                  # 443 with TLS; the PoC uses 8090 without TLS
+    tls:
+      enabled: true
+      secretName: swntq-admin-tls
+    # Source addresses allowed to open the console (staff VPN, office VLAN). Empty = no address check
+    # (only acceptable when the gateway address itself is reachable from the internal network only).
+    allowedCIDRs: []
+
 # Public entry point (Gateway API). The gateway itself (Envoy Gateway) is installed once per cluster.
 gateway:
   create: true                 # create a Gateway for this release; false = attach routes to an existing one
@@ -86,6 +118,10 @@ gateway:
     requestsPerSecondPerIP: 50
   # true when a TCP load balancer in front (HAProxy) sends the PROXY protocol, so the real client IP is known.
   proxyProtocol: false
+  # Route for Egypt Post's calls into SWNTQ (cash top-ups): https://<api host>/partner/egypt-post/v1/...
+  partner:
+    enabled: true
+    allowedCIDRs: []           # Egypt Post's source addresses; required in prod
 
 postgres:
   # mode: cnpg    = this chart creates a CloudNativePG cluster (the operator must be installed)

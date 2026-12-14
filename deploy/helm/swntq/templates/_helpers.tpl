@@ -146,6 +146,14 @@ jdbc:postgresql://{{ include "swntq.dbHost" . }}:5432/swntq{{ if .Values.postgre
 - name: {{ $k }}
   valueFrom: { secretKeyRef: { name: {{ $.Values.backend.existingSecret }}, key: {{ $k }} } }
 {{- end }}
+- name: SWNTQ_SECURITY_CONFIGKEY
+  valueFrom: { secretKeyRef: { name: {{ .Values.backend.existingSecret }}, key: CONFIG_KEY, optional: {{ not .Values.console.enabled }} } }
+{{- if .Values.console.enabled }}
+- name: SWNTQ_CONSOLE_BOOTSTRAPEMAIL
+  valueFrom: { secretKeyRef: { name: {{ .Values.console.bootstrapSecret }}, key: CONSOLE_BOOTSTRAP_EMAIL, optional: true } }
+- name: SWNTQ_CONSOLE_BOOTSTRAPPASSWORD
+  valueFrom: { secretKeyRef: { name: {{ .Values.console.bootstrapSecret }}, key: CONSOLE_BOOTSTRAP_PASSWORD, optional: true } }
+{{- end }}
 {{- range $k, $v := .Values.backend.rateLimits }}
 - name: {{ $k }}
   value: {{ if kindIs "float64" $v }}{{ int64 $v | quote }}{{ else }}{{ $v | quote }}{{ end }}

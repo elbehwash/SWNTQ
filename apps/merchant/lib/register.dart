@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:swntq_core/swntq_core.dart';
 
+import 'pos/common.dart';
+
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key, required this.api, required this.onDone});
   final ApiClient api;
@@ -41,14 +43,22 @@ class _RegisterScreenState extends State<RegisterScreen> {
         children: [
           TextField(controller: _name, decoration: InputDecoration(labelText: s.t('merchant.name'))),
           const SizedBox(height: 16),
-          DropdownButtonFormField<String>(
-            initialValue: _category,
-            decoration: InputDecoration(labelText: s.t('merchant.category')),
-            items: [
-              for (final c in ['RESTAURANT', 'CAFE', 'GROCERY', 'PHARMACY', 'RETAIL', 'SERVICES', 'OTHER'])
-                DropdownMenuItem(value: c, child: Text(s.t('cat.$c'))),
-            ],
-            onChanged: (v) => setState(() => _category = v!),
+          Text(s.t('merchant.category'), style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final c in ['RESTAURANT', 'CAFE', 'GROCERY', 'PHARMACY', 'RETAIL', 'SERVICES', 'OTHER'])
+              ChoiceChip(
+                avatar: Icon(businessTypeIcon(c), size: 18),
+                label: Text(s.t('cat.$c')),
+                selected: _category == c,
+                onSelected: (_) => setState(() => _category = c),
+              ),
+          ]),
+          const SizedBox(height: 8),
+          Text(
+            tr(context, 'This sets up your register and a sample catalog. You can change it later in Settings.',
+                'يضبط هذا الكاشير وكتالوجاً تجريبياً. يمكنك تغييره لاحقاً من الإعدادات.'),
+            style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 24),
           FilledButton(onPressed: _busy ? null : _submit, child: Text(s.t('common.continue'))),

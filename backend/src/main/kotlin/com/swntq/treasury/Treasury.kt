@@ -16,6 +16,9 @@ import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.GetMapping
+import com.swntq.console.AuditLog
+import com.swntq.console.consoleCaller
+import jakarta.servlet.http.HttpServletRequest
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
@@ -112,8 +115,10 @@ class TreasuryService(
 
 @RestController
 @RequestMapping("/v1/admin/treasury")
-class TreasuryController(private val treasury: TreasuryService) {
+class TreasuryController(private val treasury: TreasuryService, private val audit: AuditLog) {
     @GetMapping("/prefund") fun status() = treasury.status()
-    @PostMapping("/prefund") fun record(@RequestBody t: PrefundTransfer) = treasury.recordPrefund(t)
+    @PostMapping("/prefund") fun record(@RequestBody t: PrefundTransfer, req: HttpServletRequest) = treasury.recordPrefund(t).also {
+        audit.record(consoleCaller(req), "PREFUND_RECORDED", "treasury", mapOf("amount" to t.amount, "bankReference" to t.bankReference))
+    }
     @GetMapping("/alerts") fun alerts() = treasury.alerts()
 }

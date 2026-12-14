@@ -7,9 +7,11 @@ import 'shop_qr.dart';
 
 /// Three tabs: take a payment, today's sales, and the printable shop QR.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.api, required this.onSignedOut});
+  const HomeScreen({super.key, required this.api, required this.onSignedOut, this.embedded = false});
   final ApiClient api;
   final VoidCallback onSignedOut;
+  /// Inside the point of sale: a quick charge, the day's wallet payments and the shop QR, without sign-out.
+  final bool embedded;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -30,7 +32,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final s = S.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: Text(s.t('app.merchant')),
+        title: Text(widget.embedded ? tr(context, 'Wallet and quick charge', 'المحفظة والتحصيل السريع') : s.t('app.merchant')),
+        automaticallyImplyLeading: false,
         actions: [
           IconButton(
             tooltip: s.t('ep.title'),
@@ -39,7 +42,7 @@ class _HomeScreenState extends State<HomeScreen> {
               MaterialPageRoute<void>(builder: (_) => EgyptPostLinkScreen(api: widget.api)),
             ),
           ),
-          IconButton(
+          if (!widget.embedded) IconButton(
             tooltip: s.t('common.signout'),
             icon: const Icon(Icons.logout),
             onPressed: () async {

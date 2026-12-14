@@ -10,8 +10,14 @@ deploy/poc/install.sh
 ```
 
 The script installs k3s, Helm, Docker, Java 21 and Flutter, builds the images, installs the gateway and database
-operator, deploys the chart with `values-poc.yaml`, and runs four checks. It prints the back office address,
-`http://office.<ip-with-dashes>.sslip.io/?view=office`, and the API address for the mobile apps.
+operator, deploys the chart with `values-poc.yaml`, and runs six checks. It prints:
 
-Tested 13 Dec 2026 on a single-node k3s: all pods running, checks pass, the whole machine used about 2.4 GB of RAM.
+- the merchant website `http://office.<ip-with-dashes>.sslip.io/?view=office` (and the web POS at `/`),
+- the API address for the mobile apps, `http://api.<ip-with-dashes>.sslip.io`,
+- the staff console `http://admin.<ip-with-dashes>.sslip.io:8090` with the first admin's one-time password.
+
+The console API answers 404 on port 80; only the port 8090 gateway serves it. Keep the PoC machine on a trusted LAN.
+
+Tested 14 Dec 2026 on a single-node k3s: all pods running, checks pass, console first sign-in with password change and
+authenticator enrolment works, integrations and audit log load.
 Step-by-step guide (Claude Doc): see the link in the project's PoC thread message.

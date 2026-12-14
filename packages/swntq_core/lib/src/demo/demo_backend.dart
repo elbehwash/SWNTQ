@@ -2,9 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
 
+import '../pos/models.dart';
+import '../pos/pricing.dart';
 import 'demo_storage.dart';
+
+part 'demo_pos.dart';
 
 /// A stand-in for the SWNTQ backend that runs inside the app, for the browser demo only.
 ///
@@ -55,6 +60,7 @@ class DemoBackend extends http.BaseClient {
         'payouts': <dynamic>[],
         'idem': <String, dynamic>{},
         'egyptPost': {'cashCollected': 0, 'cashFees': 0, 'swntqAccount': 100000000},
+        'pos': <String, dynamic>{},
       };
 
   void _save(Map<String, dynamic> s) {
@@ -81,7 +87,7 @@ class DemoBackend extends http.BaseClient {
 
   /// What the customer could scan right now: open payment requests (newest first), then shop codes.
   /// The browser demo cannot point a camera at the merchant screen next to it, so it offers these instead.
-  List<({String qr, String merchantName, int? amount})> scannableCodes() {
+  List<({String qr, String merchantName, int? amount, String? table})> scannableCodes() {
     final s = _load();
     final merchants = (s['merchants'] as Map).cast<String, dynamic>();
     final open = (s['intents'] as Map)
@@ -91,11 +97,16 @@ class DemoBackend extends http.BaseClient {
         .where((i) => i['status'] == 'OPEN')
         .toList()
         .reversed
-        .map((i) => (qr: i['qr'] as String, merchantName: merchants[i['merchantId']]['name'] as String, amount: i['amount'] as int?));
+        .map((i) => (qr: i['qr'] as String, merchantName: merchants[i['merchantId']]['name'] as String, amount: i['amount'] as int?, table: null as String?));
     final shops = merchants.values
         .cast<Map<String, dynamic>>()
-        .map((m) => (qr: 'swntq://pay/m/${m['staticQrCode']}', merchantName: m['name'] as String, amount: null as int?));
-    return [...open, ...shops];
+        .map((m) => (qr: 'swntq://pay/m/${m['staticQrCode']}', merchantName: m['name'] as String, amount: null as int?, table: null as String?));
+    final tables = [
+      for (final m in merchants.values.cast<Map<String, dynamic>>())
+        for (final t in _list(_pos(s, m['id'] as String), 'tables').where((t) => t['active'] == true))
+          (qr: t['qr'] as String, merchantName: m['name'] as String, amount: null as int?, table: t['name'] as String?),
+    ];
+    return [...open, ...shops, ...tables];
   }
 
   void _emitNewEvents() {
@@ -120,7 +131,7 @@ class DemoBackend extends http.BaseClient {
     Object? out;
     try {
       out = await _route(request.method, path, request.url.queryParameters, body as Map<String, dynamic>?, token,
-          request.headers['Idempotency-Key']);
+          request.headers['Idempotency-Key'], request.headers['X-Staff-Token']);
       if (out == null) status = 204;
     } on _Err catch (e) {
       status = e.status;
@@ -132,7 +143,7 @@ class DemoBackend extends http.BaseClient {
   }
 
   Future<Object?> _route(String method, String path, Map<String, String> query, Map<String, dynamic>? b,
-      String? token, String? idem) async {
+      String? token, String? idem, [String? staffToken]) async {
     final key = '$method $path';
     // No sign-in needed
     switch (key) {
@@ -148,7 +159,9 @@ class DemoBackend extends http.BaseClient {
         if (u == null) throw _Err(401, 'invalid_refresh', 'Sign in again');
         return _session(u as Map<String, dynamic>);
     }
+    _expireOnline(_load());
     final s = _load();
+    s['pos'] ??= <String, dynamic>{};
     final uid = _userFromToken(token);
     final user = (s['users'] as Map)[uid] as Map<String, dynamic>?;
     if (user == null) throw _Err(401, 'unauthorized', 'Sign in again');
@@ -199,6 +212,10 @@ class DemoBackend extends http.BaseClient {
         case 'POST /v1/payments':
           return _pay(s, user, b!, idem);
       }
+      if (path.startsWith('/v1/shops') || path.startsWith('/v1/orders') || path.startsWith('/v1/bookings')) {
+        final r = await _shopRoute(method, path, query, b, s, user);
+        if (!identical(r, _notFound)) return r;
+      }
     }
     if (user['role'] == 'MERCHANT') {
       final m = _merchantOf(s, uid!);
@@ -214,6 +231,7 @@ class DemoBackend extends http.BaseClient {
         return _dashboard(s, (s['merchants'] as Map)[id] as Map<String, dynamic>);
       }
       if (m == null) throw _Err(404, 'not_found', 'Business not found');
+      if (path.startsWith('/v1/pos/')) return _posRoute(method, path, query, b, s, m, staffToken);
       switch (key) {
         case 'GET /v1/merchant':
           return _dashboard(s, m);
@@ -428,11 +446,12 @@ class DemoBackend extends http.BaseClient {
     }
 
     final fee = merchantFee(amount);
+    final paymentId = _id(s, 'p');
+    if (intent != null) _onIntentPaid(s, intent, u, paymentId);
     merchant = ((s['merchants'] as Map)[merchant['id']] as Map).cast();
     merchant['pending'] = (merchant['pending'] as int) + amount - fee;
     intent?['status'] = 'PAID';
     final at = DateTime.now().toUtc().toIso8601String();
-    final paymentId = _id(s, 'p');
     final payerName = u['fullName'] as String? ?? u['phone'] as String;
     (s['payments'] as List).add({
       'id': paymentId, 'merchantId': merchant['id'], 'intentId': intent?['id'], 'amount': amount, 'fee': fee,

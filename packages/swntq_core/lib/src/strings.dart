@@ -102,6 +102,7 @@ class S {
     'cat.OTHER': {'ar': 'أخرى', 'en': 'Other'},
     'tx.TOPUP': {'ar': 'شحن', 'en': 'Top-up'},
     'tx.PAYMENT': {'ar': 'دفع', 'en': 'Payment'},
+    'tx.REFUND': {'ar': 'استرداد', 'en': 'Refund'},
     'demo.scanTitle': {'ar': 'تجربة: اختر الكود الظاهر على شاشة التاجر', 'en': 'Demo: pick the code shown on the shop screen'},
     'demo.scanNone': {'ar': 'لا توجد أكواد بعد. سجّل محلًا في تطبيق التاجر أولًا', 'en': 'No codes yet. Register a shop in the merchant app first'},
     'demo.shopCode': {'ar': 'كود المحل الثابت', 'en': 'Shop QR code'},
@@ -134,3 +135,6 @@ class S {
     'err.partner_unavailable': {'ar': 'خدمة البريد المصري غير متاحة الآن', 'en': 'Egypt Post is unavailable right now'},
   };
 }
+
+/// Inline Arabic/English text for screens whose copy lives next to the UI (point of sale, ordering).
+String tr(BuildContext context, String en, String ar) => S.of(context).isArabic ? ar : en;

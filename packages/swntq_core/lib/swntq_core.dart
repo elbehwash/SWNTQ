@@ -12,3 +12,7 @@ export 'src/pin_pad.dart';
 export 'src/sse.dart';
 export 'src/egypt_post_link.dart';
 export 'src/demo/demo.dart';
+export 'src/pos/models.dart';
+export 'src/pos/options_sheet.dart';
+export 'src/pos/pricing.dart';
+export 'src/pos/pos_client.dart';

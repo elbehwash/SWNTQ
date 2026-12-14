@@ -31,6 +31,22 @@ dev_dependencies:
 
 # The following section is specific to Flutter packages.
 flutter:
+  # The SWNTQ logo and its "W" mark.
+  assets:
+    - assets/brand/
+    - assets/samples/
+  # Arabic font bundled with the app, so Arabic text is laid out with the right font from the first frame
+  # (on the web, a font fetched later can leave labels cut off). SIL Open Font License: fonts/OFL.txt.
+  fonts:
+    - family: NotoSansArabic
+      fonts:
+        - asset: fonts/NotoSansArabic-Regular.ttf
+        - asset: fonts/NotoSansArabic-Medium.ttf
+          weight: 500
+        - asset: fonts/NotoSansArabic-SemiBold.ttf
+          weight: 600
+        - asset: fonts/NotoSansArabic-Bold.ttf
+          weight: 700
 
   # To add assets to your package, add an assets section, like this:
   # assets:

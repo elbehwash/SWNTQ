@@ -34,6 +34,18 @@ web:
   image:
     repository: swntq/backoffice-web
     tag: poc
+console:
+  enabled: true
+  replicas: 1
+  image:
+    repository: swntq/admin-console
+    tag: poc
+  hostname: admin.swntq.localhost  # set by deploy/poc/install.sh
+  createDevBootstrap: true         # first admin admin@swntq.local with a random password (install.sh prints it)
+  gateway:
+    port: 8090                     # second Envoy on the machine's port 8090; port 80 is the public one
+    tls:
+      enabled: false
 gateway:
   hostnames:                   # set by deploy/poc/install.sh to <name>.<machine-ip>.sslip.io
     api: api.swntq.localhost

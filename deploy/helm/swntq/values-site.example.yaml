@@ -7,10 +7,17 @@ image:
 web:
   image:
     digest: sha256:<back office image digest>
+console:
+  image:
+    digest: sha256:<admin console image digest>
+  hostname: admin.swntq.internal
+  allowedCIDRs: [10.20.80.0/24, 10.99.0.0/24]   # staff office VLAN and VPN
 gateway:
   hostnames:
     api: api.example.com.eg
     web: office.example.com.eg
+  partner:
+    allowedCIDRs: [198.51.100.0/28]   # addresses Egypt Post calls SWNTQ from (cash top-ups)
 backend:
   egyptPost:
     mode: mock                 # live only once the adapter matches Egypt Post's real gateway API

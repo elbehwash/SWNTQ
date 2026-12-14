@@ -92,6 +92,7 @@ class PaymentService(
     private val events: ApplicationEventPublisher,
     private val json: ObjectMapper,
     private val clock: Clock,
+    private val intentHooks: List<IntentPaidHook>,
 ) {
     // ------------------------------------------------------------------ merchant side
 
@@ -259,7 +260,10 @@ class PaymentService(
                ep_debit_ref, ep_fee, business_date) VALUES (?, ?, ?, ?, ?, ?, 'COMPLETED', ?, ?, ?, ?, ?)""",
         ).args(paymentId, intentId, payerId, merchant.id, amount, fee, entry.id, req.source.name, epDebitRef, epFee,
             java.sql.Date.valueOf(businessDate)).update()
-        if (intentId != null) jdbc.sql("UPDATE payment_intent SET status = 'PAID' WHERE id = ?").param(intentId).update()
+        if (intentId != null) {
+            jdbc.sql("UPDATE payment_intent SET status = 'PAID' WHERE id = ?").param(intentId).update()
+            intentHooks.forEach { it.onIntentPaid(intentId, paymentId, amount, payerId, payer.fullName) }
+        }
 
         val event = PaymentCompleted(paymentId, merchant.id, intentId, amount, payer.fullName, now)
         jdbc.sql("INSERT INTO outbox_event (topic, key, payload) VALUES ('payment.completed', ?, ?)")

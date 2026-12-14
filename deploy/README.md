@@ -11,7 +11,12 @@ deploy/
     values-dev.yaml           local cluster: mock Egypt Post, throwaway secrets, small sizes
     values-staging.yaml       production shape at a smaller size
     values-prod.yaml          own servers, images by digest, external Valkey and Kafka
-  images/backoffice-web/      Dockerfile + nginx config for the back office website
+    values-poc.yaml           one machine (deploy/poc): everything once, mock Egypt Post, plain HTTP
+  images/backoffice-web/      Dockerfile + nginx config for the merchant website / web POS
+  platform/                   own data center: registry mirror, HAProxy, storage classes, MetalLB, gateways, Kafka
+  poc/                        one-machine proof of concept: install.sh
+  backup/                     restore drill and runbook
+apps/admin-console/Dockerfile staff console image (internal network only)
   local/                      local cluster scripts (kind, or k3s where kind cannot run)
 backend/Dockerfile            backend image (distroless, non-root, read-only)
 ```
@@ -22,11 +27,12 @@ backend/Dockerfile            backend image (distroless, non-root, read-only)
 | --- | --- | --- |
 | API | Deployment `swntq-api` + HPA + PDB | Stateless, scales 3 to 40 pods on CPU; spread over racks; no scheduled jobs |
 | Worker | Deployment `swntq-worker`, 1 replica, Recreate | Runs settlement and treasury jobs (`JOBS_ENABLED=true`), never two at once |
-| Back office website | Deployment `swntq-web` (nginx, unprivileged) | Same origin as its API calls (`/v1` routed to the API), strict CSP |
+| Merchant website / web POS | Deployment `swntq-web` (nginx, unprivileged) | Same origin as its API calls (`/v1` routed to the API), strict CSP |
+| Staff console | Deployment `swntq-console` + its own Gateway `swntq-internal` | Internal address only (GatewayClass `envoy-internal`), staff CIDR allow-list; forwards only `/v1/admin/` and `/v1/console-auth/` |
 | Postgres | CloudNativePG `Cluster` `swntq-pg`, 3 instances | Synchronous replica (`dataDurability: required`): no committed payment is lost on failover. PgBouncer `Pooler` in staging/prod |
 | Valkey (Redis) | StatefulSet in dev/staging; external HA in prod | Idempotency keys, rate limits, sessions (wired in step 2) |
 | Kafka | KRaft StatefulSet in dev/staging; Strimzi in prod | Events via the outbox (wired in step 2) |
-| Entry | Gateway API `Gateway` + `HTTPRoute` on Envoy Gateway | Only `/v1/...` is routable; actuator and Egypt Post partner API are not. Per-IP rate limit, no retries on payments, TLS 1.3 only |
+| Entry | Gateway API `Gateway` + `HTTPRoute` on Envoy Gateway | Only `/v1/...` is routable, except the console API (`/v1/admin/`, `/v1/console-auth/`: fixed 404); actuator is not. Egypt Post's partner API (`/partner/egypt-post/`) only from `gateway.partner.allowedCIDRs`. Per-IP rate limit, no retries on payments, TLS 1.3 only |
 
 Security defaults in every environment: namespace enforces Pod Security `restricted`; every pod runs as non-root with
 a read-only root filesystem, no capabilities, seccomp on, no service-account token; default-deny network policies
@@ -77,7 +83,8 @@ writes from Vault (step 4). The chart refuses `createDevSecret` when `global.env
 Idempotency stays in Postgres (unique key on the journal entry, inside the payment transaction): it is the only place
 that can guarantee "charged once" together with the ledger. Valkey only carries counters.
 
-Not yet: the POS branch adds kitchen and order events (`PosNotice`) that need the same Kafka fan-out once it is merged.
+POS notices (new online orders, kitchen tickets, table changes) reach every API pod through `swntq.pos.notice`
+(`KafkaPosNotices`), so a shop's kitchen screen and till can be connected to different pods.
 
 ### Load test (k6, `deploy/loadtest`)
 

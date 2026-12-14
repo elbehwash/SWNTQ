@@ -1,6 +1,8 @@
 package com.swntq.rails
 
 import com.swntq.common.args
+import com.swntq.integrations.IntegrationConfig
+import com.swntq.integrations.IntegrationStore
 import org.slf4j.LoggerFactory
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Component
@@ -22,6 +24,7 @@ import java.util.concurrent.atomic.AtomicLong
 @Component
 class RailClient(
     private val gateway: EgyptPostGateway,
+    private val store: IntegrationStore,
     private val props: RailsProperties,
     private val jdbc: JdbcClient,
     private val json: ObjectMapper,
@@ -51,20 +54,23 @@ class RailClient(
 
     private fun <T> call(op: String, key: String, amount: Long?, logged: Any, fn: () -> RailResult<T>): RailResult<T> {
         val started = clock.millis()
-        val result: RailResult<T> = if (breakerOpen()) {
+        val cfg = store.config(EgyptPostIntegration.KEY)
+        val result: RailResult<T> = if (!cfg.enabled) {
+            RailResult.Unavailable("Egypt Post is switched off in the console")
+        } else if (breakerOpen()) {
             RailResult.Unavailable("Egypt Post circuit open")
         } else if (!inFlight.tryAcquire()) {
             RailResult.Unavailable("Egypt Post busy")
         } else try {
             try {
-                val r = CompletableFuture.supplyAsync({ fn() }, executor).get(props.egyptPost.timeoutMs, TimeUnit.MILLISECONDS)
+                val r = CompletableFuture.supplyAsync({ fn() }, executor).get(cfg.long("timeoutMs", 3000), TimeUnit.MILLISECONDS)
                 failures.set(0)
                 r
             } catch (e: TimeoutException) {
-                trip(); RailResult.Unavailable("Egypt Post timed out")
+                trip(cfg); RailResult.Unavailable("Egypt Post timed out")
             } catch (e: Exception) {
                 log.warn("Egypt Post call {} failed", op, e)
-                trip(); RailResult.Unavailable("Egypt Post error: ${e.cause?.message ?: e.message}")
+                trip(cfg); RailResult.Unavailable("Egypt Post error: ${e.cause?.message ?: e.message}")
             }
         } finally {
             inFlight.release()
@@ -73,11 +79,12 @@ class RailClient(
         return result
     }
 
-    private fun trip() {
-        if (failures.incrementAndGet() >= props.egyptPost.breakerFailureThreshold) {
-            openUntil.set(clock.millis() + props.egyptPost.breakerOpenMs)
+    private fun trip(cfg: IntegrationConfig) {
+        if (failures.incrementAndGet() >= cfg.long("breakerFailureThreshold", 5)) {
+            val ms = cfg.long("breakerOpenSeconds", 30) * 1000
+            openUntil.set(clock.millis() + ms)
             failures.set(0)
-            log.error("Egypt Post circuit opened for {} ms", props.egyptPost.breakerOpenMs)
+            log.error("Egypt Post circuit opened for {} ms", ms)
         }
     }
 

@@ -8,13 +8,15 @@ Technical design: https://claude.ai/artifact/JkfDaBRotSEK9b6jK49M6B
 
 | Folder | What it is |
 | --- | --- |
-| `backend/` | Kotlin + Spring Boot 4 API on PostgreSQL: ledger, sign-in, wallet, QR payments, settlement, Egypt Post adapter |
-| `apps/customer/` | Flutter app (Android + iOS): sign up, top up, scan and pay, history. Arabic and English |
-| `apps/merchant/` | Flutter POS app (Android + iOS): register a business, charge by QR, live payment alerts, sales, shop QR |
-| `packages/swntq_core/` | Shared Flutter code: API client, device signing key, sign-in and PIN screens, strings, theme |
+| `backend/` | Kotlin + Spring Boot 4 API on PostgreSQL: ledger, sign-in, wallet, QR payments, settlement, Egypt Post adapter, point of sale (`pos/`: menu, tables, staff PINs, cashier sessions, orders, kitchen, refunds, app ordering, audit log) |
+| `apps/customer/` | Flutter app (Android + iOS): sign up, top up, scan and pay, history, order food from shops or a table QR. Arabic and English |
+| `apps/merchant/` | Flutter point of sale (Android, iOS tablets and web): floor plan and register, cash and SWNTQ QR payments, split bills, kitchen screen, cash drawer sessions, app orders, refunds, works offline. `lib/pos/backoffice/` is the back office (menu, tables, staff, settings, sales, audit) and is also the merchant website (`flutter build web`, open with `?view=office`) |
+| `apps/admin-console/` | Back-office web console for SWNTQ staff (React + TypeScript): Egypt Post and every later integration (on/off, sandbox/live, settings, encrypted keys, connection test, call log), fees, settlement, prefunding, two-admin approvals, audit log, staff. See `docs/admin-console.md` |
+| `packages/swntq_core/` | Shared Flutter code: API client, device signing key, sign-in and PIN screens, strings, theme, POS models and pricing (same rules as the server), offline queue, bundled Arabic font |
 | `infra/` | Docker Compose for local development |
 | `.github/workflows/` | CI: backend tests on PostgreSQL, Flutter analyze and tests |
 | `docs/egypt-post-api.md` | The interface specification Egypt Post builds to |
+| `docs/admin-console.md` | How the back-office console works: roles, approvals, keys, audit, adding an integration |
 | `swntq test cases.docx` | Test-case matrix (48 cases in 7 areas) |
 
 ## Run it locally
@@ -28,6 +30,8 @@ curl localhost:8080/actuator/health                 # {"status":"UP"}
 ```
 
 The `dev` profile uses the mock Egypt Post and shows the SMS code in the app, so no SMS provider is needed.
+
+Back-office console: start the backend with `SWNTQ_CONSOLE_BOOTSTRAP_EMAIL=you@example.com SWNTQ_CONSOLE_BOOTSTRAP_PASSWORD=<12+ characters>`, then `cd apps/admin-console && npm ci && npm run dev` and open http://localhost:5173. The first sign-in sets a new password and an authenticator app.
 
 Apps (needs Flutter 3.50+ and an Android emulator or a phone):
 
