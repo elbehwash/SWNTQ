@@ -6,6 +6,9 @@ import org.springframework.format.annotation.DateTimeFormat
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Service
 import org.springframework.web.bind.annotation.GetMapping
+import com.swntq.console.AuditLog
+import com.swntq.console.consoleCaller
+import jakarta.servlet.http.HttpServletRequest
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
@@ -77,9 +80,11 @@ data class HolidayBody(@field:DateTimeFormat(iso = DateTimeFormat.ISO.DATE) val 
 
 @RestController
 @RequestMapping("/v1/admin/calendar")
-class CalendarController(private val days: WorkingDays) {
+class CalendarController(private val days: WorkingDays, private val audit: AuditLog) {
     @GetMapping("/holidays") fun holidays(@RequestParam year: Int) = days.holidays(year)
-    @PostMapping("/holidays") fun add(@RequestBody b: HolidayBody) = days.addHoliday(b.day, b.name)
+    @PostMapping("/holidays") fun add(@RequestBody b: HolidayBody, req: HttpServletRequest) = days.addHoliday(b.day, b.name).also {
+        audit.record(consoleCaller(req), "HOLIDAY_ADDED", "calendar:${b.day}", mapOf("name" to b.name))
+    }
 
     @GetMapping("/early-transfer-cost")
     fun earlyCost(@RequestParam amount: Long, @RequestParam overnightRatePercent: BigDecimal, @RequestParam daysEarly: Int) =

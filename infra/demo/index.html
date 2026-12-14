@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SWNTQ app demo</title>
-<meta name="claude:search" content="A working browser demo of the SWNTQ customer app and the restaurant point of sale (register, kitchen screen, back office), side by side. Testers set up a menu and tables, take dine-in orders, pay by cash or SWNTQ QR, order from the customer app, refund and close the drawer, following a step-by-step test script. Built-in test backend, no install.">
+<meta name="claude:search" content="A working browser demo of the SWNTQ customer app and the restaurant point of sale (register, kitchen screen, back office), side by side. Testers set up a menu and tables, take dine-in orders, pay by cash or SWNTQ QR, order from the customer app, refund and close the drawer, following a step-by-step test script. Also includes the SWNTQ staff back-office console for Egypt Post and other integrations: settings, keys, approvals, call log and audit. Built-in test backend, no install.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -40,7 +40,10 @@ table{width:100%;border-collapse:collapse;font-size:14px}
 td,th{text-align:start;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
 th{font-weight:600;color:var(--muted)}
 .note{font-size:13px;color:var(--muted);margin-top:14px}
-.script{grid-column:1/-1}
+.script,.console{grid-column:1/-1}
+.console h2{font-size:18px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.console h2 span{font:400 14px Inter,sans-serif;color:var(--muted)}.console h2 a{color:var(--brand)}
+.frame.wide{border-width:6px;border-radius:14px;height:min(820px,88vh)}
 .tablet .frame{border-radius:22px;height:min(820px,86vh)}
 .views{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
 .views button{border-color:var(--brand);color:var(--brand);min-height:38px;padding:0 12px;font-size:14px}
@@ -73,6 +76,10 @@ details{margin-top:18px}summary{cursor:pointer;font-weight:600}
       <a id="site" href="merchant/index.html?view=office&amp;lang=en" target="_blank" rel="noopener">Open the back office as a full website ↗</a>
     </div>
     <div class="frame"><iframe id="merch" title="Shop point of sale" src="merchant/index.html?lang=en"></iframe></div>
+  </section>
+  <section class="console">
+    <h2>Back-office console <span>SWNTQ staff · <a href="console/index.html" target="_blank" rel="noopener">open full screen</a></span></h2>
+    <div class="frame wide"><iframe id="console" title="SWNTQ back-office console" src="console/index.html"></iframe></div>
   </section>
   <section class="script">
     <h2>Test script</h2>
@@ -150,6 +157,18 @@ details{margin-top:18px}summary{cursor:pointer;font-weight:600}
         </tbody>
       </table>
     </details>
+    <h3>7. Back-office console (Egypt Post and other integrations)</h3>
+    <p>For SWNTQ staff, not shops or customers. Demo accounts use password <code>Demo-Console-2026</code> and authenticator code <code>123456</code>; tap a name on the sign-in card to fill them in. The console has its own demo data (it does not see the payments made in the apps above).</p>
+    <ol>
+      <li><b class="who m">Staff</b>Sign in as <b>Amr</b> (admin). Overview shows Egypt Post up on the sandbox mock, with the last 24 hours of calls, and ETA e-receipts switched off.</li>
+      <li><b class="who m">Staff</b>Egypt Post › Run test: both steps pass. Call log: open a row to see the request and answer, with account and phone numbers masked.</li>
+      <li><b class="who m">Staff</b>Settings › Sandbox: change Timeout to <code>2500</code> and Save. It applies at once. Switch to Live, set API base URL <code>https://api.egyptpost.example</code>, give a reason and Send for approval.</li>
+      <li><b class="who m">Staff</b>Approvals: the change waits, and Amr cannot approve his own. Sign out, sign in as <b>Mona</b>, Approvals › Approve and apply. Settings › Live now shows the URL.</li>
+      <li><b class="who m">Staff</b>Keys › Sandbox › Rotate "Egypt Post to SWNTQ" with any 32+ characters: the old key stays valid for 24 hours and only its fingerprint is shown. Try Overview › Use live…: refused until the live keys are set.</li>
+      <li><b class="who m">Staff</b>Overview › Switch off: stops Egypt Post at once with no second admin (incident stop). Switch it back on.</li>
+      <li><b class="who m">Staff</b>Fees, Settlement (close the open difference) and Prefund. Audit log › Check the chain. Staff › Add a person: you get a one-time password; sign in with it to see the authenticator set-up with its QR code.</li>
+      <li><b class="who m">Staff</b>Sign in as <b>Salma</b> (viewer): everything is visible, nothing can be changed.</li>
+    </ol>
     <p class="note">Test data only. Everything stays in this browser; "Start over" clears it. The real system runs on SWNTQ's server and Egypt Post's API; this demo imitates both. The tablet works offline too: orders and cash payments taken without a connection are sent when it's back.</p>
   </section>
 </main>
@@ -165,6 +184,7 @@ details{margin-top:18px}summary{cursor:pointer;font-weight:600}
     cust.src = 'customer/index.html?lang=' + lang;
     merch.src = merchUrl();
     site.href = 'merchant/index.html?view=office&lang=' + lang;
+    document.getElementById('console').src = 'console/index.html';
     for (const k in btn) btn[k].setAttribute('aria-pressed', String(k === lang));
   };
   for (const b of views) b.addEventListener('click', () => {

@@ -4,6 +4,8 @@ import com.nimbusds.jose.jwk.source.ImmutableSecret
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.http.HttpMethod
+import com.swntq.console.ConsoleRole
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.http.SessionCreationPolicy
 import org.springframework.security.core.authority.SimpleGrantedAuthority
@@ -28,6 +30,8 @@ data class SecurityProperties(
     val dataKey: String,
     /** HMAC key for national-ID lookup hashes, at least 32 characters. From Vault in production. */
     val lookupPepper: String,
+    /** AES-256 key (base64, 32 bytes) for integration secrets and console authenticator seeds. From Vault; falls back to data-key. */
+    val configKey: String? = null,
     /** Require a device signature on payment requests. Off only in local tests of raw HTTP. */
     val requireDeviceSignature: Boolean = true,
 )
@@ -48,7 +52,12 @@ class SecurityConfig(private val props: SecurityProperties) {
     @Bean
     fun filterChain(http: HttpSecurity): SecurityFilterChain {
         val converter = JwtAuthenticationConverter().apply {
-            setJwtGrantedAuthoritiesConverter { jwt -> listOf(SimpleGrantedAuthority("ROLE_" + jwt.getClaimAsString("role"))) }
+            setJwtGrantedAuthoritiesConverter { jwt ->
+                // Console staff carry their console role too (VIEWER < OPERATOR < ADMIN), as ROLE_CONSOLE_<role> and every lower one.
+                val console = jwt.getClaimAsString("crole")?.let { ConsoleRole.valueOf(it) }
+                listOf(SimpleGrantedAuthority("ROLE_" + jwt.getClaimAsString("role"))) +
+                    ConsoleRole.entries.filter { console != null && it <= console }.map { SimpleGrantedAuthority("ROLE_CONSOLE_${it.name}") }
+            }
         }
         http
             .csrf { it.disable() } // stateless API with bearer tokens, no cookies
@@ -57,7 +66,12 @@ class SecurityConfig(private val props: SecurityProperties) {
                 it.requestMatchers("/v1/auth/otp/**", "/v1/auth/refresh", "/actuator/health").permitAll()
                 // Egypt Post's calls are authenticated by HMAC signature (and mutual TLS at the gateway), not by user tokens.
                 it.requestMatchers("/partner/egypt-post/**").permitAll()
-                it.requestMatchers("/v1/admin/**").hasRole("ADMIN")
+                // Back-office console: password + authenticator sign-in is public; everything else needs a console session.
+                it.requestMatchers("/v1/console-auth/login", "/v1/console-auth/mfa", "/v1/console-auth/enrol").permitAll()
+                it.requestMatchers("/v1/console-auth/**").hasRole("CONSOLE_VIEWER")
+                it.requestMatchers(HttpMethod.GET, "/v1/admin/**").hasRole("CONSOLE_VIEWER")
+                it.requestMatchers("/v1/admin/fees/**", "/v1/admin/calendar/**", "/v1/admin/console-users/**").hasRole("CONSOLE_ADMIN")
+                it.requestMatchers("/v1/admin/**").hasRole("CONSOLE_OPERATOR")
                 it.requestMatchers("/v1/merchant/**", "/v1/pos/**").hasRole("MERCHANT")
                 it.requestMatchers("/v1/shops/**", "/v1/orders/**", "/v1/bookings/**").hasRole("CUSTOMER")
                 it.requestMatchers("/v1/wallet/**", "/v1/payments/**", "/v1/qr/**").hasRole("CUSTOMER")

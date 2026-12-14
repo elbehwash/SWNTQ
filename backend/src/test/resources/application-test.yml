@@ -18,3 +18,6 @@ swntq:
     afternoon-cron: "-"
   treasury:
     initial-delay-ms: 3600000
+  console:
+    bootstrap-email: first.admin@swntq.test
+    bootstrap-password: Bootstrap-Pass-2026!

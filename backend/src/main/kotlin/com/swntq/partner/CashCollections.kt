@@ -5,6 +5,9 @@ import com.swntq.common.BadRequest
 import com.swntq.common.Conflict
 import com.swntq.common.NotFound
 import com.swntq.common.Unauthorized
+import com.swntq.common.PartnerUnavailable
+import com.swntq.integrations.IntegrationStore
+import com.swntq.rails.EgyptPostIntegration
 import com.swntq.common.args
 import com.swntq.fees.FeeCodes
 import com.swntq.fees.FeeService
@@ -139,6 +142,7 @@ class CashCollectionService(
 class EgyptPostPartnerController(
     private val service: CashCollectionService,
     private val props: RailsProperties,
+    private val store: IntegrationStore,
     private val json: ObjectMapper,
     private val clock: Clock,
 ) {
@@ -151,13 +155,17 @@ class EgyptPostPartnerController(
         verify(raw, ts, sig, req).let { service.confirm(json.readValue(raw, ConfirmRequest::class.java)) }
 
     private fun verify(raw: String, ts: Long, sig: String, req: HttpServletRequest) {
-        val secret = props.egyptPost.inboundHmacSecret
-        if (secret.length < 32) throw Unauthorized("partner_not_configured", "Partner access is not configured")
+        // Key and on/off switch come from the back-office console. During a key rotation the previous key
+        // is accepted for its grace period, so Egypt Post can switch over without failed top-ups.
+        val cfg = store.config(EgyptPostIntegration.KEY)
+        if (!cfg.enabled) throw PartnerUnavailable("SWNTQ has paused the Egypt Post integration; retry later")
+        val secrets = cfg.secretsForVerification(EgyptPostIntegration.INBOUND_KEY).filter { it.length >= 32 }
+        if (secrets.isEmpty()) throw Unauthorized("partner_not_configured", "Partner access is not configured")
         if (abs(clock.instant().epochSecond - ts) > props.egyptPost.inboundMaxSkewSeconds) {
             throw Unauthorized("stale_request", "Request timestamp is too old")
         }
-        val expected = sign(secret, ts, req.method, req.requestURI, raw)
-        if (!MessageDigest.isEqual(expected.toByteArray(), sig.toByteArray())) throw Unauthorized("bad_signature", "Invalid signature")
+        val ok = secrets.any { MessageDigest.isEqual(sign(it, ts, req.method, req.requestURI, raw).toByteArray(), sig.toByteArray()) }
+        if (!ok) throw Unauthorized("bad_signature", "Invalid signature")
     }
 
     companion object {

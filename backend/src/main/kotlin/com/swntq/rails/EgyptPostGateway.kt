@@ -11,7 +11,8 @@ import java.util.UUID
  * Calls in the other direction, from Egypt Post to SWNTQ (cash top-up lookup and confirmation at a
  * post office), are in [com.swntq.partner.EgyptPostPartnerController].
  *
- * Today it is served by [MockEgyptPostGateway]; the live one is selected with `swntq.rails.egypt-post.mode=live`.
+ * Services get [RoutingEgyptPostGateway], which sends each call to [MockEgyptPostGateway] or [HttpEgyptPostGateway]
+ * as configured in the back-office console (integration `egypt-post`).
  * Rules: every call carries an idempotency key; business outcomes are returned as [RailResult.Declined],
  * never thrown; only technical failures throw or time out (they become [RailResult.Unavailable]).
  */

@@ -17,6 +17,9 @@ for app in customer merchant; do
 done
 cp "$ROOT/apps/customer/build/web/canvaskit/canvaskit."{js,wasm} "$OUT/canvaskit/"
 cp "$ROOT/apps/customer/build/web/canvaskit/chromium/canvaskit."{js,wasm} "$OUT/canvaskit/chromium/"
+# back-office console with its own in-browser test backend
+(cd "$ROOT/apps/admin-console" && npm ci --ignore-scripts && npm run build:demo)
+cp -r "$ROOT/apps/admin-console/dist-demo" "$OUT/console"
 cp "$ROOT/infra/demo/index.html" "$OUT/index.html"
 cp "$ROOT/packages/swntq_core/assets/brand/logo.png" "$OUT/logo.png"
 echo "Demo built in $OUT. Try it: (cd $OUT && python3 -m http.server 8000), then open http://localhost:8000"

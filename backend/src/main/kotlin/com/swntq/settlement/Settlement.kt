@@ -23,6 +23,9 @@ import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.bind.annotation.GetMapping
+import com.swntq.console.AuditLog
+import com.swntq.console.consoleCaller
+import jakarta.servlet.http.HttpServletRequest
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
@@ -227,6 +230,17 @@ class SettlementService(
         return SettlementReportView(b, cash.first, cash.second, cash.third, debit.first, debit.second, debit.third, expectedNet, valueDate, status)
     }
 
+    fun reports(limit: Int): List<SettlementReportView> =
+        jdbc.sql(
+            """SELECT business_date, cash_count, cash_amount, cash_fees, debit_count, debit_amount, debit_fees, expected_net_to_bank,
+               expected_value_date, submit_status FROM settlement_report ORDER BY business_date DESC LIMIT ?""",
+        ).args(limit.coerceIn(1, 365)).query { rs, _ ->
+            SettlementReportView(
+                rs.getDate(1).toLocalDate(), rs.getInt(2), rs.getLong(3), rs.getLong(4), rs.getInt(5), rs.getLong(6), rs.getLong(7),
+                rs.getLong(8), rs.getDate(9).toLocalDate(), rs.getString(10),
+            )
+        }.list()
+
     fun reportCsv(b: LocalDate): String =
         jdbc.sql("SELECT content FROM settlement_report WHERE business_date = ?").args(Date.valueOf(b)).query(String::class.java)
             .optional().orElseThrow { NotFound("Settlement report") }!!
@@ -345,22 +359,31 @@ class SettlementService(
 
 @RestController
 @RequestMapping("/v1/admin/settlement")
-class SettlementController(private val settlement: SettlementService) {
+class SettlementController(private val settlement: SettlementService, private val audit: AuditLog) {
     @PostMapping("/merchants")
-    fun merchants(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) date: LocalDate) = settlement.settleMerchants(date)
+    fun merchants(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) date: LocalDate, req: HttpServletRequest) =
+        settlement.settleMerchants(date).also { audit.record(consoleCaller(req), "SETTLEMENT_MERCHANTS_RUN", "settlement:$date", mapOf("payouts" to it.payoutsPaid)) }
 
     @PostMapping("/report")
-    fun report(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) date: LocalDate) = settlement.report(date)
+    fun report(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) date: LocalDate, req: HttpServletRequest) =
+        settlement.report(date).also { audit.record(consoleCaller(req), "SETTLEMENT_REPORT_SENT", "settlement:$date", mapOf("status" to it.submitStatus)) }
+
+    @GetMapping("/reports")
+    fun reports(@RequestParam(defaultValue = "30") limit: Int) = settlement.reports(limit)
 
     @GetMapping("/report.csv", produces = ["text/csv"])
     fun csv(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) date: LocalDate) = settlement.reportCsv(date)
 
     @PostMapping("/reconcile")
-    fun reconcile(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) date: LocalDate) = settlement.reconcile(date)
+    fun reconcile(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) date: LocalDate, req: HttpServletRequest) =
+        settlement.reconcile(date).also { audit.record(consoleCaller(req), "SETTLEMENT_RECONCILED", "settlement:$date", mapOf("exceptions" to it.size)) }
 
     @GetMapping("/exceptions")
     fun exceptions() = settlement.open()
 
     @PostMapping("/exceptions/{id}/resolve")
-    fun resolve(@PathVariable id: UUID, @RequestBody body: ResolveBody) = settlement.resolve(id, body)
+    fun resolve(@PathVariable id: UUID, @RequestBody body: ResolveBody, req: HttpServletRequest) =
+        settlement.resolve(id, body).also {
+            audit.record(consoleCaller(req), "SETTLEMENT_EXCEPTION_${body.status.uppercase()}", "settlement-exception:$id", mapOf("resolution" to body.resolution))
+        }
 }
